@@ -1,0 +1,445 @@
+{
+  "lessons": [
+    {
+      "id": "install",
+      "inputs": [
+        "examples/basic.blood.example"
+      ],
+      "checks": [
+        "install"
+      ],
+      "outcome": "one version test and matching locks",
+      "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "fragment",
+      "inputs": [
+        "examples/fragment.blood.example"
+      ],
+      "checks": [
+        "core"
+      ],
+      "outcome": "escaped ampersand",
+      "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "action",
+      "inputs": [
+        "examples/seat.blood.example"
+      ],
+      "checks": [
+        "core"
+      ],
+      "outcome": "one commit one conflict",
+      "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "validation",
+      "inputs": [
+        "examples/editor.blood.example"
+      ],
+      "checks": [
+        "core"
+      ],
+      "outcome": "private feedback",
+      "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "live",
+      "inputs": [
+        "examples/live/app.blood.example"
+      ],
+      "checks": [
+        "chromium",
+        "firefox",
+        "http"
+      ],
+      "outcome": "personalized seat",
+      "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "board",
+      "inputs": [
+        "examples/board/query.blood.example"
+      ],
+      "checks": [
+        "chromium",
+        "firefox",
+        "http"
+      ],
+      "outcome": "pagination and filters",
+      "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "edit",
+      "inputs": [
+        "examples/board/views.blood.example"
+      ],
+      "checks": [
+        "chromium",
+        "firefox"
+      ],
+      "outcome": "preserved guard",
+      "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "durable",
+      "inputs": [
+        "examples/durable/store.blood.example"
+      ],
+      "checks": [
+        "storage"
+      ],
+      "outcome": "restart and receipt",
+      "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "external",
+      "inputs": [
+        "examples/durable/operations.blood.example"
+      ],
+      "checks": [
+        "cluster"
+      ],
+      "outcome": "idle convergence",
+      "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "archive",
+      "inputs": [
+        "examples/board/app.blood.example"
+      ],
+      "checks": [
+        "chromium",
+        "firefox"
+      ],
+      "outcome": "active and archived totals",
+      "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "migration",
+      "inputs": [
+        "examples/live/server.blood.example"
+      ],
+      "checks": [
+        "migration"
+      ],
+      "outcome": "native live native",
+      "cleanup": "discard temporary workspace and close owned processes"
+    }
+  ],
+  "blocks": {
+    "README.md#0": {
+      "language": "sh",
+      "sha256": "01eb2a3e150915d76993ee628c6ce4f3f13f545ab59c83e2dfc9c760833fa0e0",
+      "checks": [
+        "core"
+      ]
+    },
+    "README.md#1": {
+      "language": "sh",
+      "sha256": "0d71f246943a002a9ef1d70a547a7b6c83ca36485cf58d739ddc1eeb64f07ff5",
+      "checks": [
+        "http",
+        "chromium"
+      ]
+    },
+    "docs/qualification.md#0": {
+      "language": "sh",
+      "sha256": "a372f98312236a902b30939d475616f0c6738cdff1a544af8f3ad872483aee92",
+      "checks": [
+        "preparation"
+      ]
+    },
+    "docs/archive.md#0": {
+      "language": "edit app",
+      "sha256": "875726bcb417cfaccafaa02376821f834e5c0deff06646765ae286e765703a45",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#1": {
+      "language": "edit app",
+      "sha256": "d6bf98b28b3e818a925ea9b450da70f6db27410411b879a66c140f4249dc480c",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#2": {
+      "language": "edit app",
+      "sha256": "85a6dea9eef897629a422e060bf84b7a990c1918dc93dde0ae5740238594f174",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#3": {
+      "language": "edit app",
+      "sha256": "c67dcd38d0ca4db47380dddad77352963169661e9ca2920ae4b6476f877f9875",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#4": {
+      "language": "edit app",
+      "sha256": "a26bc933292497152dee0858be11e9d0fe0abecbc52f99a2a6611d0c11d06d73",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#5": {
+      "language": "edit query",
+      "sha256": "e278e5dcfa95376f1f0c36ea194c8ea980ae68d0de14f2bf9bdbda828444b708",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#6": {
+      "language": "edit query",
+      "sha256": "2d816b422ccf1223143e769517d490ebcc9e3c486bf1e20b9dbd0145999e4f3f",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#7": {
+      "language": "edit query",
+      "sha256": "bb06b7509330c789037410458f6d725cd7ec3900221fa880062f2c78d2934bdb",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#8": {
+      "language": "edit query",
+      "sha256": "2590441f394f8c645c8c782c181e4564abe3c97c9958520028d8b8711890c180",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#9": {
+      "language": "edit views",
+      "sha256": "6b38304d080dfdcbac833343592ef9ac98e42c648dd773b675e907145c7e09a4",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#10": {
+      "language": "edit views",
+      "sha256": "270a80b25a1537a47ddedfbe1a3e28524ea6d5767dd72b05cb89aae6b5b46e92",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#11": {
+      "language": "edit views",
+      "sha256": "00db888d2b9639abcf56e2f2ed362f5087acd30023a3e54b86f4cf38d8896610",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#12": {
+      "language": "edit views",
+      "sha256": "ed55ee9e652737b54202c32ef8e8b3296f3b04768dfa30c8997c3233ff8a3793",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/archive.md#13": {
+      "language": "edit views",
+      "sha256": "5afdbb68f1ba462807a087d12436a4ce0991bce2f45320e25ee54500a7c7918a",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/browser.md#0": {
+      "language": "sh",
+      "sha256": "730208a72222ce1d903e9dd19b4b3688f244a00ae7ad1e508a6bbc56915fbc09",
+      "checks": [
+        "chromium"
+      ]
+    },
+    "docs/browser.md#1": {
+      "language": "sh",
+      "sha256": "c3c8c8bb2720194b60943956549c614457c650995b401487e7d2c76420165336",
+      "checks": [
+        "chromium",
+        "firefox"
+      ]
+    },
+    "docs/persistence.md#0": {
+      "language": "sh",
+      "sha256": "42885e33cc43430ed29b735203d1b954fe49579cc471dd95e3a1f37a45c0ab52",
+      "checks": [
+        "storage"
+      ]
+    },
+    "docs/persistence.md#1": {
+      "language": "sh",
+      "sha256": "c37ccfa8bbd24399cd7da6260777c76a62bdf1b6718f3ff08d4fb929dcbb548a",
+      "checks": [
+        "storage"
+      ]
+    },
+    "docs/reconciliation.md#0": {
+      "language": "sh",
+      "sha256": "9d8945797544ccb5c4278083518b10eb2eb7f626daeac89a64976d7ea20d9839",
+      "checks": [
+        "cluster"
+      ]
+    },
+    "docs/tutorial.md#0": {
+      "language": "blood",
+      "sha256": "62bac087632234dd7883532c9311aaa140765da397be479d01063524dd662635",
+      "checks": [
+        "core"
+      ],
+      "source": "examples/fragment.blood.example"
+    },
+    "docs/tutorial.md#1": {
+      "language": "blood",
+      "sha256": "9cf62a41f3ba56d0a54487f89a9625e31a446f40ee2784c2dee8291ec953a404",
+      "checks": [
+        "core"
+      ],
+      "source": "examples/editor.blood.example"
+    },
+    "docs/deployment.md#0": {
+      "language": "sh",
+      "sha256": "37e1165c1ad7986a292867c79c5ed9b445a0bfdc310e66f5160f5368f1f63fcb",
+      "checks": [
+        "production",
+        "storage",
+        "cluster"
+      ]
+    },
+    "docs/deployment.md#1": {
+      "language": "sh",
+      "sha256": "e61d5fb8ffd298ea09662ef1582cb9546765f1d33fb11f6d0d900f6606a37331",
+      "checks": [
+        "operator"
+      ]
+    },
+    "docs/board.md#0": {
+      "language": "sh",
+      "sha256": "f7c0dfd78bb9518ee8383797a2ad819cca78c792babb5061e5c1c87d51f25335",
+      "checks": [
+        "chromium"
+      ]
+    },
+    "docs/board.md#1": {
+      "language": "sh",
+      "sha256": "cbe4a730f782c603643be3326aed5423c6e817dd4930d09e8253b27d84800e2a",
+      "checks": [
+        "chromium",
+        "http"
+      ]
+    },
+    "docs/development.md#0": {
+      "language": "sh",
+      "sha256": "8bc2bda343156c42f7c80acb6c951ae276db59f4d64e2bd80a9bdf33a0075ea2",
+      "checks": [
+        "operator"
+      ]
+    },
+    "docs/development.md#1": {
+      "language": "sh",
+      "sha256": "82294ce830deb789bce3dcc9ff1fef717924dcef26e26033b9501fe8b274d200",
+      "checks": [
+        "operator"
+      ]
+    },
+    "docs/development.md#2": {
+      "language": "sh",
+      "sha256": "b01b80717bbb9b282012cfe7657c4580c8b94ab25e090ce9dca0a1d07b0ec572",
+      "checks": [
+        "core"
+      ]
+    },
+    "docs/development.md#3": {
+      "language": "sh",
+      "sha256": "96757a7a4c9694557bface346e694a66960f2d63b5290e0b4fb5119dbf010a3f",
+      "checks": [
+        "asan",
+        "ubsan"
+      ]
+    },
+    "docs/installation.md#0": {
+      "language": "sh",
+      "sha256": "f2599ea84dd3c8a733ea978963580c5c4fe1409faf742b892b14f54f21ea9d54",
+      "checks": [
+        "install"
+      ]
+    }
+  },
+  "commands": {
+    "core": [
+      "sh tests/verify.sh"
+    ],
+    "install": [
+      "sh tests/install.sh"
+    ],
+    "reference": [
+      "sh tests/reference.sh check"
+    ],
+    "guides": [
+      "python3 -B tools/docs.py check"
+    ],
+    "http": [
+      "sh tests/http.sh native",
+      "sh tests/board.sh native"
+    ],
+    "migration": [
+      "sh tests/http.sh migration"
+    ],
+    "conformance": [
+      "sh tests/conformance.sh"
+    ],
+    "cleanup": [
+      "python3 -B tests/qualification/browser_cleanup.py",
+      "python3 -B tests/qualification/accessibility.py controls"
+    ],
+    "chromium": [
+      "sh tests/browser.sh test",
+      "sh tests/board.sh test",
+      "sh tests/http.sh board-guide-test"
+    ],
+    "firefox": [
+      "sh tests/browser.sh test",
+      "sh tests/board.sh test",
+      "sh tests/http.sh board-guide-test"
+    ],
+    "storage": [
+      "python3 -B tests/storage/suite.py storage"
+    ],
+    "cluster": [
+      "python3 -B tests/storage/suite.py cluster"
+    ],
+    "production": [
+      "python3 -B tests/storage/suite.py production"
+    ],
+    "asan": [
+      "blood test --asan"
+    ],
+    "ubsan": [
+      "blood test --ubsan"
+    ],
+    "load": [
+      "sh tests/load.sh"
+    ],
+    "performance": [
+      "sh tests/performance.sh"
+    ]
+  }
+}

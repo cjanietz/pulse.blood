@@ -59,21 +59,28 @@ possible. The [board](board.md) also opts into search and paging.
 See [concurrent editing](editing.md) for private draft handling, selection,
 composition and deliberate conflict recovery.
 
-## Verify Chromium
+## Verify Chromium and Firefox
 
 Install Python 3.11 with venv support. With HTTP dependencies prepared, run
 
 ```sh
 sh tests/browser.sh fetch
 sh tests/browser.sh test
+sh tests/board.sh test
+PULSE_BROWSER=firefox sh tests/browser.sh test
+PULSE_BROWSER=firefox sh tests/board.sh test
 ```
 
-Preparation installs Playwright 1.58.0 and its Chromium headless shell
-145.0.7632.6. Tests check the prepared binary and [asset hashes](../tests/assets.json)
+Preparation installs Playwright 1.58.0 and Chromium headless shell
+145.0.7632.6 in the default environment and Playwright 1.66.1 with Firefox
+162.0.1 in a separate environment. Firefox 146 timed out during startup on
+the macOS 27.2.1 arm64 reference host. Each engine checks its own binary and [asset hashes](../tests/assets.json)
 before running. Review and refresh those SHA-256 values with any intentional
-asset change. Only preparation downloads packages. The independent browser
-CI job runs these commands on pull requests, main pushes and manual runs.
-A successful test prints seven passing journeys. Each run uses a temporary
+asset change. Only preparation downloads packages. The seat command requires seven named journeys. The board command also
+checks concurrent editing and a separate Archive build. Each engine prints
+its completed journey names. Only Chromium emits the optional CDP
+walkthrough measurements. For the [protocol suite](live.md), use
+`PULSE_BROWSER=firefox sh tests/conformance.sh` to select Firefox. Each run uses a temporary
 workspace and ephemeral loopback listener.
 
 The suite races isolated sessions, checks private feedback, forcibly
@@ -82,3 +89,13 @@ injects protocol events to test malformed roots, precision, pending
 commands, history callbacks and terminal recovery deterministically.
 The restoration check simulates persisted page lifecycle events. It
 does not measure browser history cache eligibility or proxy behavior.
+
+## Interrupted runs
+
+Run `python3 -B tests/qualification/browser_cleanup.py` after preparation.
+It keeps the Firefox result while timing out and interrupting disposable
+Chromium workers, then checks the process group, temporary directory and
+loopback port. Each engine has a separate CI result. If one fails, rerun
+its seat and board commands with the same `PULSE_BROWSER` setting. A missing
+engine or incomplete journey prevents qualification. Never kill unrelated
+browser processes or reuse a partial run as release evidence.

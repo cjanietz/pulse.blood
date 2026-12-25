@@ -1,17 +1,29 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-py=.tools/browser/bin/python
 case "${1:-test}" in
     fetch)
-        python3 -m venv .tools/browser
-        "$py" -m pip install --disable-pip-version-check playwright==1.58.0
-        "$py" -m playwright install chromium --only-shell
-        ;;
+        export PLAYWRIGHT_SKIP_BROWSER_GC=1
+        for engine in chromium firefox; do
+            case "$engine" in
+                chromium) envdir=.tools/browser; version=1.58.0 ;;
+                firefox) envdir=.tools/firefox; version=1.66.1 ;;
+            esac
+            python3 -m venv "$envdir"
+            py=$envdir/bin/python
+            "$py" -m pip install --disable-pip-version-check "playwright==$version"
+            if [ "$engine" = chromium ]; then
+                "$py" -m playwright install chromium --only-shell
+            else
+                "$py" -m playwright install firefox
+            fi
+            PULSE_BROWSER=$engine "$py" -B tests/browser_inputs.py fetch
+        done
+        exit ;;
     test) ;;
     serve) exec sh tests/http.sh serve ;;
     *) exit 2 ;;
 esac
-test -x "$py" || { echo 'Run sh tests/browser.sh fetch' >&2; exit 1; }
-"$py" -B tests/browser_inputs.py "${1:-test}"
-if [ "${1:-test}" = test ]; then exec sh tests/http.sh browser; fi
+. ./tests/browser_env.sh
+"$PULSE_PY" -B tests/browser_inputs.py test
+exec sh tests/http.sh browser

@@ -71,3 +71,27 @@ controls per stream, 16 KiB per example region, 64 KiB per checked document,
 controls. At overflow, close and reconcile. The reactor sends a heartbeat
 after 15 seconds idle and closes a stalled writer after 10 seconds.
 Partial writes belong to the reactor and are never edited in place.
+
+## Protocol conformance
+
+After `sh tests/http.sh fetch` and `sh tests/browser.sh fetch`, run
+`sh tests/conformance.sh` offline. This runs the isolated Blood and HTTP
+checks, including partial writes, queue overflow and the loopback race.
+A local fixture sends the same [frame inventory](../tests/http/frames.json)
+through a real EventSource to the bundled runtime. The transport accepts
+JSON envelopes independently of whether a particular mount can use them.
+For example a foreign snapshot can encode correctly and still be ignored.
+A truncated event must never reach the DOM, even briefly, before the
+replacement stream supplies the latest revision.
+
+Run `sh tests/http.sh board-traces` to repeat the seeded editor schedules.
+The trace model compares pending state, stream generation, accepted revision,
+newer edit retention and POST count after each step. The diagnostic names
+only the generator version, seed, step and event. An intentional revision
+fault must produce the same first divergence twice.
+
+For the durable profile, prepare the [storage fixtures](persistence.md) and
+run `python3 -B tests/qualification/prerequisites.py run`. The storage,
+cluster and production suites must all pass against unchanged sources.
+Use `python3 -B tests/qualification/prerequisites.py check` to reject a
+missing, incomplete or stale profile under `build/qualification/`.

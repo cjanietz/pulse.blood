@@ -1,0 +1,35 @@
+{
+  "host": [
+    "Darwin",
+    "arm64",
+    "27",
+    "Apple M4 Max"
+  ],
+  "compiler": "blood 0.0.20 (#9858feae, store vintage #c0ae8ad1)",
+  "engine": "145.0.7632.6",
+  "workload": "memory",
+  "runs": 3,
+  "minimum": 1000,
+  "review": "Three fresh release processes on the reference laptop. Bound each run against the worst observed result with one additional 60 Hz frame for scheduling and a 20 percent rate allowance. Reassess after workload or toolchain changes.",
+  "p95": {
+    "unit": "ns",
+    "direction": "max",
+    "samples": [
+      37271375,
+      24439584,
+      24665416
+    ],
+    "tolerance": 16666667
+  },
+  "rate": {
+    "unit": "writes/s",
+    "direction": "min",
+    "samples": [
+      38.41,
+      39.83,
+      39.41
+    ],
+    "tolerance": 7.69
+  },
+  "plan_sha256": "9595d7d27bdd4a183817113b7b460d2a456ec869a5ffb76677934424e42718b0"
+}

@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright, expect
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "http"))
+from engine import launch, require_journeys
 from native import server, seat, task
 from browser_cases import interrupted, wire, correlation, fallback
 
@@ -134,28 +135,26 @@ def main():
         nonlocal stopping
         stopping = True
 
-    with server() as base, sync_playwright() as pw:
+    with server() as base, sync_playwright() as pw, launch(pw) as browser:
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
-        browser = pw.chromium.launch(timeout=15000)
-        try:
-            assert browser.version == "145.0.7632.6"
-            for suite in suites:
-                if stopping:
-                    raise SystemExit("Browser checks interrupted")
-                print("Checking", suite.__name__, flush=True)
-                try:
-                    suite(browser, base)
-                except Exception as error:
-                    # Playwright traces may include private form fields.
-                    frames = [f for f in traceback.extract_tb(error.__traceback__) if HERE in Path(f.filename).resolve().parents]
-                    where = frames[-1] if frames else traceback.extract_tb(error.__traceback__)[0]
-                    raise SystemExit(f"{suite.__name__} failed at {Path(where.filename).name}:{where.lineno} ({type(error).__name__})") from None
+        passed = []
+        for suite in suites:
             if stopping:
                 raise SystemExit("Browser checks interrupted")
-            print(len(suites), "browser journeys passed")
-        finally:
-            browser.close()
+            print("Checking", suite.__name__, flush=True)
+            try:
+                suite(browser, base)
+                passed.append(suite.__name__)
+            except Exception as error:
+                # Playwright traces may include private form fields.
+                frames = [f for f in traceback.extract_tb(error.__traceback__) if HERE in Path(f.filename).resolve().parents]
+                where = frames[-1] if frames else traceback.extract_tb(error.__traceback__)[0]
+                raise SystemExit(f"{suite.__name__} failed at {Path(where.filename).name}:{where.lineno} ({type(error).__name__})") from None
+        if stopping:
+            raise SystemExit("Browser checks interrupted")
+        require_journeys("seat", passed)
+        print(len(suites), "browser journeys passed")
 
 
 if __name__ == "__main__":

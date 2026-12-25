@@ -1,0 +1,7 @@
+{
+  "schema": 1, "build": "release", "engine": "chromium", "seed": ["Tea", "Coffee", "Milk"],
+  "runs": 3, "cold_starts_per_run": 1, "warmup": 6, "control": 10,
+  "memory": 1000, "durable": 30, "idle_ms": 500, "delay_ms": 50,
+  "time_unit": "ns", "traffic_unit": "bytes", "memory_unit": "KiB",
+  "clock_error_ns": 12000000, "clock_drift_ns": 5000000
+}

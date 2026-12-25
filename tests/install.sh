@@ -34,8 +34,17 @@ cp -R .blood/pkgs "$work/b/.blood/"
 export GIT_ALLOW_PROTOCOL=file
 for client in a b; do
     cd "$work/$client"
+    cp "$root/examples/basic.blood.example" basic_tests.blood
     cp "$root/examples/fragment.blood.example" fragment_tests.blood
     blood pkg lock --offline
+    sh "$root/tests/run-one.sh" "client.pulse consumer version"
     sh "$root/tests/run-one.sh" "client.shared builder"
 done
 cmp "$work/a/package.lock" "$work/b/package.lock"
+# Simulate drift only in the second private copy, then recover offline.
+printf '\n' >> "$work/b/package.lock"
+if cmp -s "$work/a/package.lock" "$work/b/package.lock"; then exit 1; fi
+cp "$work/a/package.lock" "$work/b/package.lock"
+blood pkg lock --offline
+cmp "$work/a/package.lock" "$work/b/package.lock"
+echo "Full revision, renderer and offline locks passed"

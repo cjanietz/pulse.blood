@@ -1,6 +1,5 @@
 """Browser-only fault injection. The shipped runtime has no test controls."""
-import json
-from pathlib import Path
+from fixtures import load
 from urllib.parse import parse_qsl
 from playwright.sync_api import expect
 from live import Stream
@@ -81,7 +80,7 @@ def simulated(ctx, url):
 
 
 def wire(browser, base):
-    samples = json.loads(Path(__file__).with_name("frames.json").read_text())
+    sample = load()["snapshot-valid"]
     with browser.new_context() as ctx:
         p = simulated(ctx, base + task)
         p.add_script_tag(url=base + "/pulse-v1.js")
@@ -104,7 +103,7 @@ def wire(browser, base):
           if (document.querySelector('#pulse-1')!==changed) throw Error('stale replacement');
           send('snapshot',{...snap,revision:'9007199254740994',
             html:'<div id="pulse-1" data-revision="9007199254740994"></div>'});
-        }""", samples)
+        }""", [sample])
         expect(p.locator("#pulse-1")).to_be_empty()
         expect(p.get_by_label("Title")).to_be_focused()
         # A malformed current frame starts a fresh read. Use a fresh page per case.
@@ -112,9 +111,9 @@ def wire(browser, base):
             {"target": "pulse-3"}, {"revision": "-1"}, {"revision": "1.5"},
             {"revision": "18446744073709551616"}, {"revision": "02"},
             {"html": '<div id="pulse-1" data-revision="3"></div>'},
-            {"html": samples[0]["data"]["html"] + "<div></div>"},
-            {"html": samples[0]["data"]["html"].replace("Ä", "<script>bad()</script>")},
-            {"html": samples[0]["data"]["html"].replace("Ä", '<div data-revision="3"></div>')},
+            {"html": sample["data"]["html"] + "<div></div>"},
+            {"html": sample["data"]["html"].replace("Ä", "<script>bad()</script>")},
+            {"html": sample["data"]["html"].replace("Ä", '<div data-revision="3"></div>')},
         ]:
             p.reload()
             assert p.evaluate("""f => {
@@ -122,7 +121,7 @@ def wire(browser, base):
                 const original = document.querySelector('#pulse').innerHTML;
                 send('snapshot', f);
                 return document.querySelector('#pulse').innerHTML === original;
-            }""", {**samples[0]["data"], **patch})
+            }""", {**sample["data"], **patch})
         p.reload()
         p.evaluate("initialize(); dispatchEvent(new PageTransitionEvent('pagehide')); dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
         expect(p.locator("#pulse")).to_have_attribute("inert", "")
@@ -180,10 +179,12 @@ def compare_pairs(ctx, url, label):
         else:
             p.get_by_role("button", name=label, exact=True).click()
 
-    with p.expect_response("**/action") as native:
+    # Firefox exposes the native request but no response for an intercepted
+    # 204 navigation. The submitted fields are on the outgoing request.
+    with p.expect_request("**/action") as native:
         submit()
-    assert native.value.request.is_navigation_request()
-    pairs = parse_qsl(native.value.request.post_data, keep_blank_values=True)
+    assert native.value.is_navigation_request()
+    pairs = parse_qsl(native.value.post_data, keep_blank_values=True)
     p.evaluate("initialize()")
     submit()
     assert [tuple(pair) for pair in p.evaluate("posts[0].pairs")] == pairs

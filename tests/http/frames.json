@@ -1,7 +1,7 @@
 [
   {
+    "id": "snapshot-valid",
     "kind": "snapshot",
-    "valid": true,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -15,11 +15,14 @@
       "outcome": "",
       "destination": "",
       "mode": ""
-    }
+    },
+    "blood": true,
+    "transport": "json",
+    "browser": "apply"
   },
   {
+    "id": "snapshot-invalid",
     "kind": "snapshot",
-    "valid": false,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -33,11 +36,14 @@
       "outcome": "",
       "destination": "",
       "mode": ""
-    }
+    },
+    "blood": false,
+    "transport": "json",
+    "browser": "recover"
   },
   {
+    "id": "ready-valid",
     "kind": "ready",
-    "valid": true,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -53,11 +59,14 @@
       "outcome": "",
       "destination": "",
       "mode": ""
-    }
+    },
+    "blood": true,
+    "transport": "json",
+    "browser": "ready"
   },
   {
+    "id": "ready-invalid",
     "kind": "ready",
-    "valid": false,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -71,11 +80,14 @@
       "outcome": "",
       "destination": "",
       "mode": ""
-    }
+    },
+    "blood": false,
+    "transport": "json",
+    "browser": "recover"
   },
   {
+    "id": "ack-valid",
     "kind": "ack",
-    "valid": true,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -89,11 +101,14 @@
       "outcome": "204",
       "destination": "",
       "mode": ""
-    }
+    },
+    "blood": true,
+    "transport": "json",
+    "browser": "settle"
   },
   {
+    "id": "ack-invalid",
     "kind": "ack",
-    "valid": false,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -107,11 +122,14 @@
       "outcome": "204",
       "destination": "",
       "mode": ""
-    }
+    },
+    "blood": false,
+    "transport": "json",
+    "browser": "ignore"
   },
   {
+    "id": "navigate-valid",
     "kind": "navigate",
-    "valid": true,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -125,11 +143,14 @@
       "outcome": "",
       "destination": "/seats/7",
       "mode": ""
-    }
+    },
+    "blood": true,
+    "transport": "json",
+    "browser": "navigate"
   },
   {
+    "id": "navigate-invalid",
     "kind": "navigate",
-    "valid": false,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -143,11 +164,14 @@
       "outcome": "",
       "destination": "//evil.test",
       "mode": ""
-    }
+    },
+    "blood": false,
+    "transport": "json",
+    "browser": "ignore"
   },
   {
+    "id": "resync-valid",
     "kind": "resync",
-    "valid": true,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -161,11 +185,14 @@
       "outcome": "",
       "destination": "",
       "mode": "resume"
-    }
+    },
+    "blood": true,
+    "transport": "json",
+    "browser": "recover"
   },
   {
+    "id": "resync-invalid",
     "kind": "resync",
-    "valid": false,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -179,11 +206,14 @@
       "outcome": "",
       "destination": "",
       "mode": "other"
-    }
+    },
+    "blood": false,
+    "transport": "json",
+    "browser": "ignore"
   },
   {
+    "id": "access-lost-valid",
     "kind": "access-lost",
-    "valid": true,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -197,11 +227,14 @@
       "outcome": "",
       "destination": "",
       "mode": ""
-    }
+    },
+    "blood": true,
+    "transport": "json",
+    "browser": "clear"
   },
   {
+    "id": "access-lost-invalid",
     "kind": "access-lost",
-    "valid": false,
     "data": {
       "protocol": "1",
       "build": "1",
@@ -215,6 +248,164 @@
       "outcome": "",
       "destination": "",
       "mode": ""
-    }
+    },
+    "blood": false,
+    "transport": "json",
+    "browser": "ignore"
+  },
+  {
+    "id": "snapshot-foreign",
+    "kind": "snapshot",
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "2-1",
+      "target": "pulse-1",
+      "revision": "9007199254740993",
+      "html": "<div id=\"pulse-1\" data-revision=\"9007199254740993\">Ä\nevent: forged</div>",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    },
+    "blood": true,
+    "transport": "json",
+    "browser": "ignore"
+  },
+  {
+    "id": "snapshot-build",
+    "kind": "snapshot",
+    "data": {
+      "protocol": "1",
+      "build": "2",
+      "mount": "1-1",
+      "target": "pulse-1",
+      "revision": "9007199254740993",
+      "html": "<div id=\"pulse-1\" data-revision=\"9007199254740993\">Ä\nevent: forged</div>",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    },
+    "blood": true,
+    "transport": "json",
+    "browser": "retire"
+  },
+  {
+    "id": "snapshot-protocol",
+    "kind": "snapshot",
+    "data": {
+      "protocol": "2",
+      "build": "1",
+      "mount": "1-1",
+      "target": "pulse-1",
+      "revision": "9007199254740993",
+      "html": "<div id=\"pulse-1\" data-revision=\"9007199254740993\">Ä\nevent: forged</div>",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    },
+    "blood": false,
+    "transport": "json",
+    "browser": "retire"
+  },
+  {
+    "id": "snapshot-max",
+    "kind": "snapshot",
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "pulse-1",
+      "revision": "18446744073709551615",
+      "html": "<div id=\"pulse-1\" data-revision=\"18446744073709551615\">Ä\nevent: forged</div>",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    },
+    "blood": true,
+    "transport": "json",
+    "browser": "apply"
+  },
+  {
+    "id": "snapshot-overflow",
+    "kind": "snapshot",
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "pulse-1",
+      "revision": "18446744073709551616",
+      "html": "<div id=\"pulse-1\" data-revision=\"18446744073709551616\">Ä\nevent: forged</div>",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    },
+    "blood": false,
+    "transport": "json",
+    "browser": "recover"
+  },
+  {
+    "id": "snapshot-padded",
+    "kind": "snapshot",
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "pulse-1",
+      "revision": "02",
+      "html": "<div id=\"pulse-1\" data-revision=\"02\">Ä\nevent: forged</div>",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    },
+    "blood": false,
+    "transport": "json",
+    "browser": "recover"
+  },
+  {
+    "id": "snapshot-root",
+    "kind": "snapshot",
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "pulse-2",
+      "revision": "9007199254740993",
+      "html": "<div id=\"pulse-1\" data-revision=\"9007199254740993\">Ä\nevent: forged</div>",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    },
+    "blood": false,
+    "transport": "json",
+    "browser": "recover"
+  },
+  {
+    "id": "snapshot-bytes",
+    "kind": "snapshot",
+    "hex": "ff",
+    "blood": null,
+    "transport": "invalid-utf8",
+    "browser": "recover"
   }
 ]

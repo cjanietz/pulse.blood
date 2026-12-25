@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+. ./tests/browser_env.sh
 root=$PWD
 work=$(mktemp -d "${TMPDIR:-/tmp}/pulse-http.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -26,7 +27,7 @@ case "${1:-test}" in
         mkdir -p "$cache"
         cp -R .blood/pkgs "$cache/"
         exit ;;
-    test|serve|live|native|browser|build|board-*) ;;
+    test|reference|migration|serve|live|native|browser|build|board-*) ;;
     *) exit 2 ;;
 esac
 cp "$lock" .
@@ -35,28 +36,41 @@ mkdir .blood
 cp -R "$cache/pkgs" .blood/
 blood pkg lock --offline
 cmp "$lock" package.lock
+if [ "${1:-test}" = reference ]; then
+    blood check
+    python3 -B "$root/tools/api_reference.py" pulse_http "$2"
+    exit
+fi
 if [ "${1:-test}" != test ]; then
     example=live
     case "$1" in board-*) example=board ;; esac
     for src in "$root"/examples/"$example"/*.blood.example; do
         cp "$src" "client/$(basename "$src" .example)"
     done
+    cp "$root"/assets/pulse.js "$root"/assets/pulse.css .
     case "$1" in
+        board-guide*) python3 -B "$root/tools/archive_guide.py" ;;
         board-archive*) patch -s -p0 < "$root/examples/board/archive.patch" ;;
     esac
-    cp "$root"/assets/pulse.js "$root"/assets/pulse.css .
+    if [ "$1" = board-performance ]; then
+        set -- memory
+        . "$root/tests/qualification/measure.sh"
+        exit
+    fi
     blood build client.main -o "$work/server"
     case "$1" in
         build|board-build) exit ;;
-        board-archive-test) "$root/.tools/browser/bin/python" -B "$root/tests/http/archive.py" & ;;
-        board-archive|board-serve) ./server & ;;
+        board-guide-test|board-archive-test) "$PULSE_PY" -B "$root/tests/http/archive.py" & ;;
+        board-guide|board-archive|board-serve) ./server & ;;
         board-native) python3 -B "$root/tests/http/board.py" & ;;
-        board-test) "$root/.tools/browser/bin/python" -B "$root/tests/http/board_browser.py" & ;;
+        board-traces) "$PULSE_PY" -B "$root/tests/http/traces.py" & ;;
+        board-test) "$PULSE_PY" -B "$root/tests/http/board_browser.py" & ;;
         board-*) exit 2 ;;
         serve) ./server & ;;
         native) python3 -B "$root/tests/http/native.py" & ;;
         live) python3 -B "$root/tests/http/live.py" & ;;
-        browser) "$root/.tools/browser/bin/python" -B "$root/tests/browser.py" & ;;
+        migration) "$PULSE_PY" -B "$root/tests/http/migration.py" & ;;
+        browser) "$PULSE_PY" -B "$root/tests/browser.py" & ;;
     esac
     child=$!
     trap 'kill "$child" 2>/dev/null || true; wait "$child" || true; exit 1' HUP INT TERM

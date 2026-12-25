@@ -6,29 +6,6 @@ It provides page state, typed transitions, named regions and native forms.
 The optional HTTP adapter handles requests and delivers personalized HTML
 over one event stream per page. The bundled script enhances ordinary forms.
 
-## Try a live reservation
-
-With the Blood toolchain described below, run
-
-```sh
-sh tests/http.sh fetch
-sh tests/http.sh serve
-```
-
-Open the printed URL in a regular and a private window. Reserve the seat.
-Only its owner sees Release. The other window updates automatically.
-Use Ctrl-C to stop the server and discard its in-memory state.
-See the [Blood application](examples/live/app.blood.example),
-[wire contract](docs/live.md) and [browser guide](docs/browser.md).
-The guest example is for local development only.
-
-## Try the task board
-
-After preparing the HTTP packages, run `sh tests/board.sh serve`.
-The [board walkthrough](docs/board.md) covers native forms, live filters,
-pagination and simultaneous viewers. Try [concurrent editing](docs/editing.md)
-and the Blood-only Archive extension with the same browser runtime.
-
 ## Try it locally
 
 Use Blood 0.0.20 with its matching `std-store` beside the compiler,
@@ -46,6 +23,38 @@ The [version client](examples/basic.blood.example) checks that
 `pulse.version()` returns `"0.1.0"`. Each named example should report
 `picked=1 executed=1 passed=1`. The clients run in disposable workspaces
 without a listener. Only preparation needs network access.
+
+For a retained client, follow [installation](docs/installation.md).
+The [guide index](docs/README.md) includes the [tutorial](docs/tutorial.md),
+[API reference](docs/reference/README.md) and [compatibility matrix](docs/compatibility.md).
+
+## Start with a native page
+
+Prepare the adapter and run the [reservation example](examples/live/app.blood.example).
+
+```sh
+sh tests/http.sh fetch
+sh tests/http.sh serve
+```
+
+Open the printed URL with JavaScript disabled. Reserve a seat and follow
+the 303 back to Release. At /tasks/1 an empty title returns a field error.
+Stop with Ctrl-C to reset the demo. This guest server is for loopback use.
+
+## Try a live reservation
+
+Start the same server again with `sh tests/http.sh serve`. Enable scripting
+and open the URL in separate profiles. Wait for Live, then reserve. Only
+the owner sees Release. The other profile updates without a refresh.
+See the [wire contract](docs/live.md) and [browser guide](docs/browser.md).
+Stop with Ctrl-C to discard the in-memory state.
+
+## Try the task board
+
+After preparing the HTTP packages, run `sh tests/board.sh serve`.
+The [board walkthrough](docs/board.md) covers native forms, live filters,
+pagination and simultaneous viewers. Try [concurrent editing](docs/editing.md)
+and the Blood-only Archive extension with the same browser runtime.
 
 | Application | Transitions | Checked views |
 |---|---|---|

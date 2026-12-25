@@ -1,4 +1,5 @@
 """Public journeys. Each case starts a fresh process with deterministic data."""
+from engine import launch, require_journeys
 import json
 import time
 import traceback
@@ -8,13 +9,16 @@ from playwright.sync_api import sync_playwright, expect
 from board import board
 from native import server
 from editing import signals, controls, conflicts, reconnect, privacy, race, limits
-from board_controls import live, visit, click, link, save, rows
+from board_controls import accessibility, navigation_control, live, visit, click, link, save, rows
 
 
 class Meter:
     def __init__(self, p, mode):
         self.mode = mode
         self.tally = [0, 0, 0]
+        self.cdp = None
+        if p.context.browser.browser_type.name != "chromium":
+            return
         self.cdp = p.context.new_cdp_session(p)
         self.cdp.send("Network.enable")
         self.cdp.on("Network.requestWillBeSent", self.request)
@@ -41,6 +45,8 @@ class Meter:
         start = time.monotonic()
         before = self.tally.copy()
         yield
+        if self.cdp is None:
+            return
         diff = [a-b for a,b in zip(self.tally,before)]
         print(json.dumps(dict(mode=self.mode, step=label, samples=1, requests=diff[0],
                               roots=diff[1], bytes=diff[2], ms=round((time.monotonic()-start)*1000))))
@@ -243,16 +249,19 @@ def collaboration(browser, base):
 
 
 def run():
-    with sync_playwright() as pw, pw.chromium.launch() as browser:
-        print("Chromium",browser.version)
+    with sync_playwright() as pw, launch(pw) as browser:
+        passed = []
         for mode in ("native", "live"):
             print("Journey", mode, flush=True)
             with server() as base:
                 journey(browser, base, mode == "live")
-        for case in (navigation, collaboration, signals, controls, limits, conflicts, privacy, race, reconnect):
+            passed.append(mode)
+        for case in (navigation_control, accessibility, navigation, collaboration, signals, controls, limits, conflicts, privacy, race, reconnect):
             print("Journey", case.__name__, flush=True)
             with server() as base:
                 case(browser, base)
+            passed.append(case.__name__)
+        require_journeys("board", passed)
 
 
 if __name__ == "__main__":
@@ -262,5 +271,5 @@ if __name__ == "__main__":
         # Keep browser traces, query contents and protected field values out of CI.
         here = Path(__file__).resolve().parent
         frames = [f for f in traceback.extract_tb(error.__traceback__) if Path(f.filename).resolve().parent == here]
-        last = frames[-1]
+        last = frames[-1] if frames else traceback.extract_tb(error.__traceback__)[0]
         raise SystemExit(f"{last.name} failed at {Path(last.filename).name}:{last.lineno} ({type(error).__name__})") from None

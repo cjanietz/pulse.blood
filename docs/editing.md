@@ -74,8 +74,48 @@ proves which writer committed. A subsequent save is an explicit new command.
 4. Save once while typing ahead. Check Saving and the final result are announced
    and the newer input remains. Repeat with the network disconnected.
 
-Chromium checks DOM focus, live regions, selection and synthetic composition.
-Use the manual walkthrough for actual speech output and platform input methods.
+The two [browser suites](browser.md) exercise keyboard submission, focus,
+accessible names, error descriptions, selection, scroll and synthetic
+composition. They deliberately remove a label and reload a live document
+to verify both faults are detected. These checks cannot establish what
+a screen reader says or whether the platform candidate window stays open.
+
+### Record a hands-on run
+
+Use the versions in the [browser guide](browser.md) in visible windows.
+The default automated Chromium download is a headless shell. Use the
+matching full browser for the walkthrough. Verify the running versions
+before recording observations. Start a clean board with
+`sh tests/board.sh serve` and use two separate profiles. Restart between
+scenarios to restore the seed data. Keep the editor on Coffee and use
+Tea for unrelated updates. For step 3 also change Coffee twice in the
+second profile. A concurrent change can require explicit review before
+another save.
+
+Run `python3 -B tests/qualification/accessibility.py template` once from
+the checkout root. It creates a new local `build/qualification/manual.json`
+with the current build fingerprint, platform, required browser versions and
+unverified observations. It refuses to overwrite an existing report.
+Keep previous reports separately when changing builds.
+
+For each engine, enter the actual screen reader and input method names
+and versions under their respective tool fields. Set each result to
+`pass`, `fail` or `unverified` from what you observe. Leave unavailable
+observations unverified. Keep form contents and personal data out of reports.
+
+| Walkthrough | Record a pass only when |
+|---|---|
+| 1 · validation | The reader announces the error associated with the focused field. |
+| 2 · focus-change | The reader announces the replacement and reaches the Tasks heading. |
+| 3 · candidate-continuity, committed-text, latest-review | The platform chooser stays open, the selected conversion lands intact and the newest peer change is available for review. |
+| 4 · saving, final-status, uncertain-status | The reader announces the pending state, then completion, and identifies the uncertain outcome on a lost response. |
+| 4 · typing-ahead | Newer text survives the earlier acknowledgement with selection intact. |
+
+Run `python3 -B tests/qualification/accessibility.py check` to print the
+four engine and tool outcomes. The command exits unsuccessfully on any
+missing or failed observation or mismatched build. Use
+`python3 -B tests/qualification/accessibility.py controls` to verify the
+decision logic without producing review evidence.
 
 ## Add Archive in Blood
 

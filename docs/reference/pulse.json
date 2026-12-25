@@ -1,0 +1,1137 @@
+{
+  "pulse.Actions": [
+    "Forms",
+    "struct",
+    "pub struct Actions<M: Copy>"
+  ],
+  "pulse.Actions.decode": [
+    "Forms",
+    "fn",
+    "pub fn Actions.decode<M: Copy>(a: Actions<M>, pairs: [Field]) -> Result<Input<M>, Invalid>"
+  ],
+  "pulse.Actions.find": [
+    "Forms",
+    "fn",
+    "pub fn Actions.find<M: Copy>(a: Actions<M>, name: str) -> Option<u64>"
+  ],
+  "pulse.Batch": [
+    "Views",
+    "struct",
+    "pub struct Batch<T: Copy + Eq>"
+  ],
+  "pulse.Batch.region": [
+    "Views",
+    "fn",
+    "pub fn Batch.region<T: Copy + Eq>(mut b: Batch<T>, key: u64, limit: u64, body: (mut View<T>) -> ())"
+  ],
+  "pulse.Batch.select": [
+    "Views",
+    "fn",
+    "pub fn Batch.select<T: Copy + Eq>(mut b: Batch<T>, keys: [u64])"
+  ],
+  "pulse.Binding": [
+    "Forms",
+    "struct",
+    "pub struct Binding<M: Copy>"
+  ],
+  "pulse.Binding.field.fields": [
+    "Forms",
+    "field",
+    "fields: Vec<str> = []"
+  ],
+  "pulse.Binding.field.guarded": [
+    "Forms",
+    "field",
+    "guarded: bool = false"
+  ],
+  "pulse.Binding.field.message": [
+    "Forms",
+    "field",
+    "message: M"
+  ],
+  "pulse.Binding.field.name": [
+    "Forms",
+    "field",
+    "name: str"
+  ],
+  "pulse.Binding.field.record": [
+    "Forms",
+    "field",
+    "record: bool = false"
+  ],
+  "pulse.Change": [
+    "Services",
+    "struct",
+    "pub struct Change<T: Copy + Eq>"
+  ],
+  "pulse.Change.field.position": [
+    "Services",
+    "field",
+    "position: u64"
+  ],
+  "pulse.Change.field.publication": [
+    "Services",
+    "field",
+    "publication: Publication<T>"
+  ],
+  "pulse.Choice": [
+    "Forms",
+    "struct",
+    "pub struct Choice"
+  ],
+  "pulse.Choice.field.event": [
+    "Forms",
+    "field",
+    "event: str"
+  ],
+  "pulse.Choice.field.label": [
+    "Forms",
+    "field",
+    "label: str"
+  ],
+  "pulse.Completion": [
+    "Services",
+    "struct",
+    "pub struct Completion<T: Copy + Eq>"
+  ],
+  "pulse.Completion.field.duplicate": [
+    "Services",
+    "field",
+    "duplicate: bool = false"
+  ],
+  "pulse.Completion.field.result": [
+    "Services",
+    "field",
+    "result: Result<Receipt,StoreError>"
+  ],
+  "pulse.Completion.field.topics": [
+    "Services",
+    "field",
+    "topics: Vec<T> = []"
+  ],
+  "pulse.Completion.outcome": [
+    "Services",
+    "fn",
+    "pub fn Completion.outcome<T: Copy + Eq>(c: Completion<T>) -> Outcome<T>"
+  ],
+  "pulse.Connection": [
+    "Pages",
+    "struct",
+    "pub struct Connection"
+  ],
+  "pulse.Decision": [
+    "Pages",
+    "enum",
+    "pub enum Decision<M,T>"
+  ],
+  "pulse.Decision.variant.Commit": [
+    "Pages",
+    "variant",
+    "Commit { model: M, topics: Vec<T> }"
+  ],
+  "pulse.Decision.variant.Conflict": [
+    "Pages",
+    "variant",
+    "Conflict { draft: str }"
+  ],
+  "pulse.Decision.variant.Denied": [
+    "Pages",
+    "variant",
+    "Denied"
+  ],
+  "pulse.Decision.variant.Failure": [
+    "Pages",
+    "variant",
+    "Failure"
+  ],
+  "pulse.Decision.variant.Reconcile": [
+    "Pages",
+    "variant",
+    "Reconcile"
+  ],
+  "pulse.Decision.variant.Redirect": [
+    "Pages",
+    "variant",
+    "Redirect { destination: str }"
+  ],
+  "pulse.Decision.variant.Unchanged": [
+    "Pages",
+    "variant",
+    "Unchanged"
+  ],
+  "pulse.Decision.variant.Validation": [
+    "Pages",
+    "variant",
+    "Validation { draft: str, error: str }"
+  ],
+  "pulse.Editor": [
+    "Pages",
+    "struct",
+    "pub struct Editor"
+  ],
+  "pulse.Editor.field.form": [
+    "Pages",
+    "field",
+    "form: u64 = 0"
+  ],
+  "pulse.Editor.field.record": [
+    "Pages",
+    "field",
+    "record: u64 = 0"
+  ],
+  "pulse.Editor.field.root": [
+    "Pages",
+    "field",
+    "root: u64 = 0"
+  ],
+  "pulse.Eq_for_Connection": [
+    "Pages",
+    "impl",
+    "impl Eq for pulse.Connection"
+  ],
+  "pulse.Eq_for_Editor": [
+    "Pages",
+    "impl",
+    "impl Eq for pulse.Editor"
+  ],
+  "pulse.Eq_for_Invalid": [
+    "Forms",
+    "impl",
+    "impl Eq for pulse.Invalid"
+  ],
+  "pulse.Eq_for_Mount": [
+    "Pages",
+    "impl",
+    "impl Eq for pulse.Mount"
+  ],
+  "pulse.Eq_for_Refusal": [
+    "Pages",
+    "impl",
+    "impl Eq for pulse.Refusal"
+  ],
+  "pulse.Eq_for_RenderFailure": [
+    "Views",
+    "impl",
+    "impl Eq for pulse.RenderFailure"
+  ],
+  "pulse.Eq_for_Scope": [
+    "Pages",
+    "impl",
+    "impl Eq for pulse.Scope"
+  ],
+  "pulse.Eq_for_Status": [
+    "Pages",
+    "impl",
+    "impl Eq for pulse.Status"
+  ],
+  "pulse.Eq_for_StoreError": [
+    "Services",
+    "impl",
+    "impl Eq for pulse.StoreError"
+  ],
+  "pulse.Eq_for_Target": [
+    "Watches",
+    "impl",
+    "impl Eq for pulse.Target"
+  ],
+  "pulse.Feed": [
+    "Services",
+    "struct",
+    "pub struct Feed<T: Copy + Eq>"
+  ],
+  "pulse.Feed.field.changes": [
+    "Services",
+    "field",
+    "changes: Vec<Change<T>> = []"
+  ],
+  "pulse.Feed.field.floor": [
+    "Services",
+    "field",
+    "floor: u64"
+  ],
+  "pulse.Feed.field.high": [
+    "Services",
+    "field",
+    "high: u64"
+  ],
+  "pulse.Feedback": [
+    "Pages",
+    "struct",
+    "pub struct Feedback"
+  ],
+  "pulse.Feedback.field.base": [
+    "Pages",
+    "field",
+    "base: Option<u64> = .None"
+  ],
+  "pulse.Feedback.field.draft": [
+    "Pages",
+    "field",
+    "draft: str = \"\""
+  ],
+  "pulse.Feedback.field.editor": [
+    "Pages",
+    "field",
+    "editor: Editor"
+  ],
+  "pulse.Feedback.field.error": [
+    "Pages",
+    "field",
+    "error: str = \"\""
+  ],
+  "pulse.Feedback.field.request": [
+    "Pages",
+    "field",
+    "request: str = \"\""
+  ],
+  "pulse.Field": [
+    "Forms",
+    "struct",
+    "pub struct Field"
+  ],
+  "pulse.Field.field.name": [
+    "Forms",
+    "field",
+    "name: str"
+  ],
+  "pulse.Field.field.value": [
+    "Forms",
+    "field",
+    "value: str"
+  ],
+  "pulse.Form": [
+    "Forms",
+    "struct",
+    "pub struct Form"
+  ],
+  "pulse.Form.field.action": [
+    "Forms",
+    "field",
+    "action: str"
+  ],
+  "pulse.Form.field.choices": [
+    "Forms",
+    "field",
+    "choices: Vec<Choice>"
+  ],
+  "pulse.Form.field.csrf": [
+    "Forms",
+    "field",
+    "csrf: str"
+  ],
+  "pulse.Form.field.current": [
+    "Forms",
+    "field",
+    "current: Option<u64> = .None"
+  ],
+  "pulse.Form.field.feedback_request": [
+    "Forms",
+    "field",
+    "feedback_request: str = \"\""
+  ],
+  "pulse.Form.field.fields": [
+    "Forms",
+    "field",
+    "fields: Vec<TextField> = []"
+  ],
+  "pulse.Form.field.id": [
+    "Forms",
+    "field",
+    "id: Option<u64> = .None"
+  ],
+  "pulse.Form.field.key": [
+    "Forms",
+    "field",
+    "key: u64"
+  ],
+  "pulse.Form.field.latest": [
+    "Forms",
+    "field",
+    "latest: str = \"\""
+  ],
+  "pulse.Form.field.operation": [
+    "Forms",
+    "field",
+    "operation: str = \"\""
+  ],
+  "pulse.Form.field.protect": [
+    "Forms",
+    "field",
+    "protect: bool = false"
+  ],
+  "pulse.Form.field.version": [
+    "Forms",
+    "field",
+    "version: Option<u64> = .None"
+  ],
+  "pulse.Input": [
+    "Forms",
+    "struct",
+    "pub struct Input<M: Copy>"
+  ],
+  "pulse.Input.field.fields": [
+    "Forms",
+    "field",
+    "fields: Vec<Field> = []"
+  ],
+  "pulse.Input.field.id": [
+    "Forms",
+    "field",
+    "id: Option<u64> = .None"
+  ],
+  "pulse.Input.field.message": [
+    "Forms",
+    "field",
+    "message: M"
+  ],
+  "pulse.Input.field.version": [
+    "Forms",
+    "field",
+    "version: Option<u64> = .None"
+  ],
+  "pulse.Interest": [
+    "Watches",
+    "struct",
+    "pub struct Interest<T: Copy + Eq>"
+  ],
+  "pulse.Interest.field.tenant": [
+    "Watches",
+    "field",
+    "tenant: u64"
+  ],
+  "pulse.Interest.field.topic": [
+    "Watches",
+    "field",
+    "topic: T"
+  ],
+  "pulse.Interest.matches": [
+    "Watches",
+    "fn",
+    "pub fn Interest.matches<T: Copy + Eq>(key: Interest<T>, scope: Scope, topic: T) -> bool"
+  ],
+  "pulse.Invalid": [
+    "Forms",
+    "enum",
+    "pub enum Invalid"
+  ],
+  "pulse.Invalid.variant.Binding": [
+    "Forms",
+    "variant",
+    "Binding"
+  ],
+  "pulse.Invalid.variant.Duplicate": [
+    "Forms",
+    "variant",
+    "Duplicate"
+  ],
+  "pulse.Invalid.variant.Event": [
+    "Forms",
+    "variant",
+    "Event"
+  ],
+  "pulse.Invalid.variant.Field": [
+    "Forms",
+    "variant",
+    "Field"
+  ],
+  "pulse.Invalid.variant.Number": [
+    "Forms",
+    "variant",
+    "Number"
+  ],
+  "pulse.Mount": [
+    "Pages",
+    "struct",
+    "pub struct Mount"
+  ],
+  "pulse.Mount.id": [
+    "Pages",
+    "fn",
+    "pub fn Mount.id(m: Mount) -> u64"
+  ],
+  "pulse.Mount.wire": [
+    "Pages",
+    "fn",
+    "pub fn Mount.wire(m: Mount) -> str"
+  ],
+  "pulse.Operation": [
+    "Services",
+    "struct",
+    "pub struct Operation<A>"
+  ],
+  "pulse.Operation.field.action": [
+    "Services",
+    "field",
+    "action: A"
+  ],
+  "pulse.Operation.field.expected": [
+    "Services",
+    "field",
+    "expected: Option<u64>"
+  ],
+  "pulse.Operation.field.record": [
+    "Services",
+    "field",
+    "record: u64"
+  ],
+  "pulse.Operation.field.token": [
+    "Services",
+    "field",
+    "token: str"
+  ],
+  "pulse.Outcome": [
+    "Pages",
+    "struct",
+    "pub struct Outcome<T>"
+  ],
+  "pulse.Outcome.field.destination": [
+    "Pages",
+    "field",
+    "destination: str = \"\""
+  ],
+  "pulse.Outcome.field.status": [
+    "Pages",
+    "field",
+    "status: Status"
+  ],
+  "pulse.Outcome.field.topics": [
+    "Pages",
+    "field",
+    "topics: Vec<T> = []"
+  ],
+  "pulse.Pages": [
+    "Pages",
+    "struct",
+    "pub struct Pages"
+  ],
+  "pulse.Pages.attach": [
+    "Pages",
+    "fn",
+    "pub fn Pages.attach(mut p: Pages, page: Mount, scope: Scope, now: u64) -> Option<Connection>"
+  ],
+  "pulse.Pages.detach": [
+    "Pages",
+    "fn",
+    "pub fn Pages.detach(mut p: Pages, token: Connection, now: u64) -> bool"
+  ],
+  "pulse.Pages.expire": [
+    "Pages",
+    "fn",
+    "pub fn Pages.expire(mut p: Pages, now: u64, cleanup: (Mount) -> ())"
+  ],
+  "pulse.Pages.feedback": [
+    "Pages",
+    "fn",
+    "pub fn Pages.feedback(p: Pages, page: Mount, scope: Scope, now: u64) -> Option<Vec<Feedback>>"
+  ],
+  "pulse.Pages.field.capacity": [
+    "Pages",
+    "field",
+    "capacity: u64"
+  ],
+  "pulse.Pages.field.grace": [
+    "Pages",
+    "field",
+    "grace: u64"
+  ],
+  "pulse.Pages.field.idle": [
+    "Pages",
+    "field",
+    "idle: u64"
+  ],
+  "pulse.Pages.len": [
+    "Pages",
+    "fn",
+    "pub fn Pages.len(p: Pages) -> u64"
+  ],
+  "pulse.Pages.live": [
+    "Pages",
+    "fn",
+    "pub fn Pages.live(p: Pages, page: Mount, scope: Scope, now: u64) -> bool"
+  ],
+  "pulse.Pages.mount": [
+    "Pages",
+    "fn",
+    "pub fn Pages.mount(mut p: Pages, id: u64, scope: Scope, allowed: bool, now: u64, cleanup: (Mount) -> ()) -> Result<Mount, Refusal>"
+  ],
+  "pulse.Pages.new": [
+    "Pages",
+    "fn",
+    "pub fn Pages.new(capacity: u64, idle: u64, grace: u64, owner: u64 = 0) -> Pages"
+  ],
+  "pulse.Pages.settle": [
+    "Services",
+    "fn",
+    "pub fn Pages.settle<T: Copy + Eq>(mut p: Pages, page: Mount, scope: Scope, now: u64, editor: Editor, request: str, base: Option<u64>, draft: str, error: str, completion: Completion<T>) -> Outcome<T>"
+  ],
+  "pulse.Pages.unmount": [
+    "Pages",
+    "fn",
+    "pub fn Pages.unmount(mut p: Pages, page: Mount) -> bool"
+  ],
+  "pulse.Pages.update": [
+    "Pages",
+    "fn",
+    "pub fn Pages.update<M,Msg,T: Copy + Eq>(mut p: Pages, page: Mount, scope: Scope, now: u64, mut model: M, msg: Msg, handler: (M, Msg, Scope) -> Decision<M,T>) -> Outcome<T>"
+  ],
+  "pulse.Pages.update_editor": [
+    "Pages",
+    "fn",
+    "pub fn Pages.update_editor<M,Msg,T: Copy + Eq>(mut p: Pages, page: Mount, scope: Scope, now: u64, editor: Editor, request: str, base: Option<u64>, mut model: M, msg: Msg, handler: (M, Msg, Scope) -> Decision<M,T>) -> Outcome<T>"
+  ],
+  "pulse.Pages.view": [
+    "Pages",
+    "fn",
+    "pub fn Pages.view<V>(p: Pages, page: Mount, scope: Scope, now: u64, body: (str, str) -> V) -> Option<V>"
+  ],
+  "pulse.Projection": [
+    "Services",
+    "struct",
+    "pub struct Projection<M>"
+  ],
+  "pulse.Projection.field.model": [
+    "Services",
+    "field",
+    "model: M"
+  ],
+  "pulse.Projection.field.version": [
+    "Services",
+    "field",
+    "version: u64"
+  ],
+  "pulse.Publication": [
+    "Watches",
+    "struct",
+    "pub struct Publication<T: Copy + Eq>"
+  ],
+  "pulse.Publication.field.tenant": [
+    "Watches",
+    "field",
+    "tenant: u64"
+  ],
+  "pulse.Publication.field.topic": [
+    "Watches",
+    "field",
+    "topic: T"
+  ],
+  "pulse.Publication.field.version": [
+    "Watches",
+    "field",
+    "version: u64"
+  ],
+  "pulse.Reader": [
+    "Services",
+    "struct",
+    "pub struct Reader"
+  ],
+  "pulse.Reader.covered": [
+    "Services",
+    "fn",
+    "pub fn Reader.covered(mut r: Reader, now: u64, through: u64, high: u64)"
+  ],
+  "pulse.Reader.failed": [
+    "Services",
+    "fn",
+    "pub fn Reader.failed(mut r: Reader, now: u64)"
+  ],
+  "pulse.Reader.field.batch": [
+    "Services",
+    "field",
+    "batch: u64 = 64"
+  ],
+  "pulse.Reader.field.interval": [
+    "Services",
+    "field",
+    "interval: u64 = 1000"
+  ],
+  "pulse.Reader.field.position": [
+    "Services",
+    "field",
+    "position: u64 = 0"
+  ],
+  "pulse.Reader.hint": [
+    "Services",
+    "fn",
+    "pub fn Reader.hint(mut r: Reader, high: u64)"
+  ],
+  "pulse.Reader.new": [
+    "Services",
+    "fn",
+    "pub fn Reader.new(interval: u64 = 1000, batch: u64 = 64) -> Reader"
+  ],
+  "pulse.Reader.resync": [
+    "Services",
+    "fn",
+    "pub fn Reader.resync<T: Copy + Eq>(r: Reader, feed: Feed<T>, known: (T) -> bool) -> bool"
+  ],
+  "pulse.Reader.valid": [
+    "Services",
+    "fn",
+    "pub fn Reader.valid(r: Reader) -> bool"
+  ],
+  "pulse.Reader.wait_ms": [
+    "Services",
+    "fn",
+    "pub fn Reader.wait_ms(r: Reader, now: u64) -> u64"
+  ],
+  "pulse.Receipt": [
+    "Services",
+    "struct",
+    "pub struct Receipt"
+  ],
+  "pulse.Receipt.field.changed": [
+    "Services",
+    "field",
+    "changed: bool"
+  ],
+  "pulse.Receipt.field.record": [
+    "Services",
+    "field",
+    "record: u64"
+  ],
+  "pulse.Receipt.field.version": [
+    "Services",
+    "field",
+    "version: u64"
+  ],
+  "pulse.Refusal": [
+    "Pages",
+    "enum",
+    "pub enum Refusal"
+  ],
+  "pulse.Refusal.variant.Capacity": [
+    "Pages",
+    "variant",
+    "Capacity"
+  ],
+  "pulse.Refusal.variant.Denied": [
+    "Pages",
+    "variant",
+    "Denied"
+  ],
+  "pulse.Refusal.variant.Duplicate": [
+    "Pages",
+    "variant",
+    "Duplicate"
+  ],
+  "pulse.Refusal.variant.Exhausted": [
+    "Pages",
+    "variant",
+    "Exhausted"
+  ],
+  "pulse.Refusal.variant.Invalid": [
+    "Pages",
+    "variant",
+    "Invalid"
+  ],
+  "pulse.Region": [
+    "Views",
+    "struct",
+    "pub struct Region<T: Copy + Eq>"
+  ],
+  "pulse.Region.field.html": [
+    "Views",
+    "field",
+    "html: html_dsl.Html"
+  ],
+  "pulse.Region.field.key": [
+    "Views",
+    "field",
+    "key: u64"
+  ],
+  "pulse.Region.field.revision": [
+    "Views",
+    "field",
+    "revision: u64"
+  ],
+  "pulse.Region.field.watches": [
+    "Views",
+    "field",
+    "watches: Vec<T>"
+  ],
+  "pulse.Registry": [
+    "Watches",
+    "struct",
+    "pub struct Registry<T: Copy + Eq>"
+  ],
+  "pulse.Registry.advance": [
+    "Watches",
+    "fn",
+    "pub fn Registry.advance<T: Copy + Eq>(mut r: Registry<T>, budget: u64) -> u64"
+  ],
+  "pulse.Registry.begin": [
+    "Watches",
+    "fn",
+    "pub fn Registry.begin<T: Copy + Eq>(r: Registry<T>, sc: Screen<T>, only: Option<u64> = .None) -> Batch<T>"
+  ],
+  "pulse.Registry.busy": [
+    "Watches",
+    "fn",
+    "pub fn Registry.busy<T: Copy + Eq>(r: Registry<T>) -> bool"
+  ],
+  "pulse.Registry.committed": [
+    "Watches",
+    "fn",
+    "pub fn Registry.committed<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, result: Outcome<T>)"
+  ],
+  "pulse.Registry.install": [
+    "Watches",
+    "fn",
+    "pub fn Registry.install<T: Copy + Eq>(mut r: Registry<T>, mut sc: Screen<T>, pages: Pages, scope: Scope, now: u64, move batch: Batch<T>, document: Option<u64> = .None) -> Result<html_dsl.Html, RenderFailure>"
+  ],
+  "pulse.Registry.len": [
+    "Watches",
+    "fn",
+    "pub fn Registry.len<T: Copy + Eq>(r: Registry<T>) -> u64"
+  ],
+  "pulse.Registry.next_overflow": [
+    "Watches",
+    "fn",
+    "pub fn Registry.next_overflow<T: Copy + Eq>(mut r: Registry<T>) -> Option<Mount>"
+  ],
+  "pulse.Registry.next_target": [
+    "Watches",
+    "fn",
+    "pub fn Registry.next_target<T: Copy + Eq>(mut r: Registry<T>) -> Option<Target>"
+  ],
+  "pulse.Registry.publish": [
+    "Watches",
+    "fn",
+    "pub fn Registry.publish<T: Copy + Eq>(mut r: Registry<T>, change: Publication<T>)"
+  ],
+  "pulse.Registry.retire": [
+    "Watches",
+    "fn",
+    "pub fn Registry.retire<T: Copy + Eq>(mut r: Registry<T>, page: Mount)"
+  ],
+  "pulse.Registry.sequence": [
+    "Watches",
+    "fn",
+    "pub fn Registry.sequence<T: Copy + Eq>(r: Registry<T>) -> u64"
+  ],
+  "pulse.Registry.targets": [
+    "Watches",
+    "fn",
+    "pub fn Registry.targets<T: Copy + Eq>(r: Registry<T>, scope: Scope, topic: T) -> Vec<Target>"
+  ],
+  "pulse.Registry.watches": [
+    "Watches",
+    "fn",
+    "pub fn Registry.watches<T: Copy + Eq>(r: Registry<T>, target: Target) -> Vec<T>"
+  ],
+  "pulse.RenderFailure": [
+    "Views",
+    "enum",
+    "pub enum RenderFailure"
+  ],
+  "pulse.RenderFailure.variant.Duplicate": [
+    "Views",
+    "variant",
+    "Duplicate"
+  ],
+  "pulse.RenderFailure.variant.Html": [
+    "Views",
+    "variant",
+    "Html(html_dsl.LimitedError)"
+  ],
+  "pulse.RenderFailure.variant.Invalid": [
+    "Views",
+    "variant",
+    "Invalid"
+  ],
+  "pulse.RenderFailure.variant.Resync": [
+    "Views",
+    "variant",
+    "Resync"
+  ],
+  "pulse.RenderFailure.variant.Stale": [
+    "Views",
+    "variant",
+    "Stale"
+  ],
+  "pulse.RenderFailure.variant.WatchLimit": [
+    "Views",
+    "variant",
+    "WatchLimit"
+  ],
+  "pulse.Scope": [
+    "Pages",
+    "struct",
+    "pub struct Scope"
+  ],
+  "pulse.Scope.field.build": [
+    "Pages",
+    "field",
+    "build: u64"
+  ],
+  "pulse.Scope.field.principal": [
+    "Pages",
+    "field",
+    "principal: u64"
+  ],
+  "pulse.Scope.field.reader": [
+    "Pages",
+    "field",
+    "reader: bool = false"
+  ],
+  "pulse.Scope.field.route": [
+    "Pages",
+    "field",
+    "route: u64"
+  ],
+  "pulse.Scope.field.session": [
+    "Pages",
+    "field",
+    "session: u64"
+  ],
+  "pulse.Scope.field.tenant": [
+    "Pages",
+    "field",
+    "tenant: u64"
+  ],
+  "pulse.Screen": [
+    "Views",
+    "struct",
+    "pub struct Screen<T: Copy + Eq>"
+  ],
+  "pulse.Screen.begin": [
+    "Views",
+    "fn",
+    "pub fn Screen.begin<T: Copy + Eq>(s: Screen<T>, only: Option<u64> = .None) -> Batch<T>"
+  ],
+  "pulse.Screen.install": [
+    "Views",
+    "fn",
+    "pub fn Screen.install<T: Copy + Eq>(mut s: Screen<T>, pages: Pages, scope: Scope, now: u64, move batch: Batch<T>, document: Option<u64> = .None, committed: bool = false, title: str = \"Pulse\") -> Result<html_dsl.Html, RenderFailure>"
+  ],
+  "pulse.Screen.snapshot": [
+    "Views",
+    "fn",
+    "pub fn Screen.snapshot<T: Copy + Eq>(s: Screen<T>, pages: Pages, scope: Scope, now: u64, key: u64) -> Option<Region<T>>"
+  ],
+  "pulse.Status": [
+    "Pages",
+    "enum",
+    "pub enum Status"
+  ],
+  "pulse.Status.variant.Committed": [
+    "Pages",
+    "variant",
+    "Committed"
+  ],
+  "pulse.Status.variant.Conflict": [
+    "Pages",
+    "variant",
+    "Conflict"
+  ],
+  "pulse.Status.variant.Denied": [
+    "Pages",
+    "variant",
+    "Denied"
+  ],
+  "pulse.Status.variant.Failure": [
+    "Pages",
+    "variant",
+    "Failure"
+  ],
+  "pulse.Status.variant.Inactive": [
+    "Pages",
+    "variant",
+    "Inactive"
+  ],
+  "pulse.Status.variant.Reconcile": [
+    "Pages",
+    "variant",
+    "Reconcile"
+  ],
+  "pulse.Status.variant.Redirect": [
+    "Pages",
+    "variant",
+    "Redirect"
+  ],
+  "pulse.Status.variant.Unchanged": [
+    "Pages",
+    "variant",
+    "Unchanged"
+  ],
+  "pulse.Status.variant.Validation": [
+    "Pages",
+    "variant",
+    "Validation"
+  ],
+  "pulse.StoreError": [
+    "Services",
+    "enum",
+    "pub enum StoreError"
+  ],
+  "pulse.StoreError.variant.Busy": [
+    "Services",
+    "variant",
+    "Busy"
+  ],
+  "pulse.StoreError.variant.Conflict": [
+    "Services",
+    "variant",
+    "Conflict"
+  ],
+  "pulse.StoreError.variant.Denied": [
+    "Services",
+    "variant",
+    "Denied"
+  ],
+  "pulse.StoreError.variant.Expired": [
+    "Services",
+    "variant",
+    "Expired"
+  ],
+  "pulse.StoreError.variant.Failure": [
+    "Services",
+    "variant",
+    "Failure"
+  ],
+  "pulse.StoreError.variant.Invalid": [
+    "Services",
+    "variant",
+    "Invalid"
+  ],
+  "pulse.StoreError.variant.Uncertain": [
+    "Services",
+    "variant",
+    "Uncertain"
+  ],
+  "pulse.Target": [
+    "Watches",
+    "struct",
+    "pub struct Target"
+  ],
+  "pulse.Target.field.key": [
+    "Watches",
+    "field",
+    "key: u64"
+  ],
+  "pulse.Target.field.mount": [
+    "Watches",
+    "field",
+    "mount: Mount"
+  ],
+  "pulse.TextField": [
+    "Forms",
+    "struct",
+    "pub struct TextField"
+  ],
+  "pulse.TextField.field.error": [
+    "Forms",
+    "field",
+    "error: str = \"\""
+  ],
+  "pulse.TextField.field.label": [
+    "Forms",
+    "field",
+    "label: str"
+  ],
+  "pulse.TextField.field.name": [
+    "Forms",
+    "field",
+    "name: str"
+  ],
+  "pulse.TextField.field.value": [
+    "Forms",
+    "field",
+    "value: str = \"\""
+  ],
+  "pulse.View": [
+    "Views",
+    "struct",
+    "pub struct View<T: Copy + Eq>"
+  ],
+  "pulse.View.claim": [
+    "Views",
+    "fn",
+    "pub fn View.claim<T: Copy + Eq>(mut v: View<T>, id: str)"
+  ],
+  "pulse.View.form": [
+    "Forms",
+    "fn",
+    "pub fn View.form<T: Copy + Eq,M: Copy>(mut v: View<T>, a: Actions<M>, f: Form)"
+  ],
+  "pulse.View.render": [
+    "Views",
+    "fn",
+    "pub fn View.render<T: Copy + Eq>(mut v: View<T>, body: (mut html_dsl.Builder) -> ())"
+  ],
+  "pulse.View.status": [
+    "Forms",
+    "fn",
+    "pub fn View.status<T: Copy + Eq>(mut v: View<T>, message: str)"
+  ],
+  "pulse.View.watch": [
+    "Views",
+    "fn",
+    "pub fn View.watch<T: Copy + Eq>(mut v: View<T>, topic: T)"
+  ],
+  "pulse.WatchLimits": [
+    "Watches",
+    "struct",
+    "pub struct WatchLimits"
+  ],
+  "pulse.WatchLimits.field.history": [
+    "Watches",
+    "field",
+    "history: u64 = 256"
+  ],
+  "pulse.WatchLimits.field.pending": [
+    "Watches",
+    "field",
+    "pending: u64 = 512"
+  ],
+  "pulse.WatchLimits.field.per_mount": [
+    "Watches",
+    "field",
+    "per_mount: u64 = 128"
+  ],
+  "pulse.WatchLimits.field.per_region": [
+    "Watches",
+    "field",
+    "per_region: u64 = 32"
+  ],
+  "pulse.WatchLimits.field.total": [
+    "Watches",
+    "field",
+    "total: u64 = 8192"
+  ],
+  "pulse.bindings": [
+    "Forms",
+    "fn",
+    "pub fn bindings<M: Copy>(move items: Vec<Binding<M>>) -> Result<Actions<M>, Invalid>"
+  ],
+  "pulse.feedback": [
+    "Pages",
+    "fn",
+    "pub fn feedback(items: [Feedback], editor: Editor) -> Feedback"
+  ],
+  "pulse.fragment": [
+    "Views",
+    "fn",
+    "pub fn fragment(limit: u64, body: (mut html_dsl.Builder) -> ()) -> Result<html_dsl.Html, html_dsl.LimitedError>"
+  ],
+  "pulse.interest": [
+    "Watches",
+    "fn",
+    "pub fn interest<T: Copy + Eq>(scope: Scope, topic: T) -> Interest<T>"
+  ],
+  "pulse.registry": [
+    "Watches",
+    "fn",
+    "pub fn registry<T: Copy + Eq>(limits: WatchLimits = .{}) -> Registry<T>"
+  ],
+  "pulse.screen": [
+    "Views",
+    "fn",
+    "pub fn screen<T: Copy + Eq>(page: Mount) -> Screen<T>"
+  ],
+  "pulse.version": [
+    "Pages",
+    "fn",
+    "pub fn version() -> str"
+  ]
+}

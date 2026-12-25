@@ -113,3 +113,4 @@ if __name__ == "__main__":
         print("Checking", name, flush=True)
         command = ["sh","tests/http/pressure.sh"] if name=="pressure" else ["sh","tests/storage.sh",name]
         run(command, markers)
+    print(sys.argv[1],"suite passed")

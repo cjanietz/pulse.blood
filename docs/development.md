@@ -103,7 +103,7 @@ The [CI workflow](../.github/workflows/ci.yml) verifies the Blood archive
 checksum before extracting the compiler and standard store on macOS 15
 arm64. Pull requests and pushes to main run the same verification script
 as local development. The weekly schedule runs both sanitizer jobs.
-Manual dispatch selects all eight jobs, including the independent [browser journeys](browser.md). Pull requests, pushes and manual dispatch also run the [HTTP fixture](http.md) independently and `sh tests/install.sh` in the verification job. The latter requires Git and network access to prepare the first disposable installation. The second runs offline. Each reports its own outcome
+Manual dispatch selects all suites, including the independent [browser journeys](browser.md). Pull requests, pushes and manual dispatch also run the [HTTP fixture](http.md) independently and `sh tests/install.sh` in the verification job. The latter requires Git and network access to prepare the first disposable installation. The second runs offline. Each reports its own outcome
 even if another fails. Local runs exercise the commands independently of
 the hosted runner.
 

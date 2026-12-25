@@ -84,7 +84,7 @@ def signals(browser,base):
                     x.evaluate("send('ack',{protocol:'1',build:'1',request:posts[0].request,outcome:'409'})")
                 x.clock.run_for(8500)
             expect(x.locator("#connection")).to_contain_text("Response lost")
-            x.wait_for_function("sources.length===2")
+            expect(x.locator("body")).to_have_attribute("data-stream-count","2")
             x.evaluate("initialize();ack(0);send('access-lost',{protocol:'1',build:'1'},sources[0])")
             assert x.evaluate("posts.length") == 1
             expect(x.get_by_label("Edit title")).to_have_value("unsure")
@@ -100,12 +100,19 @@ def controls(browser,base):
         p.locator("#flag").check()
         notes = p.locator("#notes")
         notes.fill("first\nsecond\nthird\nfourth")
-        p.evaluate("""notes.setSelectionRange(2,12,'backward');notes.scrollTop=14;
-          frame(5,2,n=>{n.querySelector('#notes').textContent='remote';n.querySelector('#flag').removeAttribute('checked')})""")
+        # Keep the active end in view. Firefox scrolls an offscreen caret
+        # on the following paint, including when there was no replacement.
+        p.evaluate("notes.setSelectionRange(9,15,'backward');notes.scrollTop=14")
+        paint = "()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))"
+        state = "[notes.selectionStart,notes.selectionEnd,notes.selectionDirection,notes.scrollTop]"
+        p.evaluate(paint)
+        assert p.evaluate(state) == [9,15,"backward",14]
+        p.evaluate("""frame(5,2,n=>{n.querySelector('#notes').textContent='remote';n.querySelector('#flag').removeAttribute('checked')})""")
         expect(notes).to_be_focused()
         expect(notes).to_have_value("first\nsecond\nthird\nfourth")
         expect(p.locator("#flag")).to_be_checked()
-        assert p.evaluate("[notes.selectionStart,notes.selectionEnd,notes.selectionDirection,notes.scrollTop]") == [2,12,"backward",14]
+        p.evaluate(paint)
+        assert p.evaluate(state) == [9,15,"backward",14]
         p.evaluate("""window.original=notes;notes.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
           frame(5,3);frame(5,5);frame(5,4);frame(3,2,n=>n.textContent='neighbor')""")
         assert p.evaluate("notes===original")

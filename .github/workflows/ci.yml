@@ -20,9 +20,9 @@ jobs:
       matrix:
         suite: >-
           ${{ fromJSON(
-            github.event_name == 'schedule' && '["asan", "ubsan"]' ||
-            github.event_name == 'workflow_dispatch' && '["verify", "http", "browser", "storage", "cluster", "production", "asan", "ubsan"]' ||
-            '["verify", "http", "browser", "storage", "cluster", "production"]'
+            (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+            '["verify","http","chromium","firefox","storage","cluster","production","docs","conformance","asan","ubsan","measurements"]' ||
+            '["verify","http","chromium","firefox","storage","cluster","production","docs","conformance"]'
           ) }}
     steps:
       - uses: actions/checkout@v4
@@ -41,30 +41,65 @@ jobs:
           tar -xzf blood.tar.gz -C toolchain
           test -f toolchain/std-store/sysroot.k2
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: Prepare locked packages
         env:
           SUITE: ${{ matrix.suite }}
         run: |
-          if [ "$SUITE" = http ] || [ "$SUITE" = browser ]; then
-            sh tests/http.sh fetch
-          else
-            sh tests/prepare.sh
-          fi
+          case "$SUITE" in
+            verify|docs|measurements|asan|ubsan) sh tests/prepare.sh ;;
+          esac
+          case "$SUITE" in
+            http|chromium|firefox|production|conformance|docs|measurements) sh tests/http.sh fetch ;;
+          esac
+          case "$SUITE" in
+            storage|cluster|production|measurements) sh tests/storage.sh fetch ;;
+          esac
+          case "$SUITE" in
+            storage|cluster|production|chromium|firefox|conformance|measurements|docs) sh tests/browser.sh fetch ;;
+          esac
       - name: Durable application and recovery
         if: matrix.suite == 'storage' || matrix.suite == 'cluster' || matrix.suite == 'production'
         timeout-minutes: 12
+        run: python3 -B tests/storage/suite.py "${{ matrix.suite }}"
+      - name: Live and native journeys
+        if: matrix.suite == 'chromium' || matrix.suite == 'firefox'
+        timeout-minutes: 12
+        env:
+          PULSE_BROWSER: ${{ matrix.suite }}
         run: |
-          if [ "${{ matrix.suite }}" = production ]; then sh tests/http.sh fetch; fi
-          sh tests/storage.sh fetch
-          sh tests/browser.sh fetch
-          python3 -B tests/storage/suite.py "${{ matrix.suite }}"
-      - name: Live and native Chromium journeys
-        if: matrix.suite == 'browser'
-        timeout-minutes: 8
-        run: |
-          sh tests/browser.sh fetch
           sh tests/browser.sh test
           sh tests/board.sh test
+          sh tests/http.sh board-guide-test
+      - name: Guides, public API and migration
+        if: matrix.suite == 'docs'
+        run: |
+          sh tests/docs.sh check
+          sh tests/http.sh migration
+          sh tests/qualification.sh controls
+      - name: Protocol and recovery
+        if: matrix.suite == 'conformance'
+        run: |
+          sh tests/conformance.sh
+          PULSE_BROWSER=firefox sh tests/conformance.sh
+          python3 -B tests/qualification/browser_cleanup.py
+      - name: Automated qualification on the measured host
+        if: matrix.suite == 'measurements'
+        timeout-minutes: 35
+        run: sh tests/qualification.sh automated
+      - name: Filter evidence before retention
+        id: filter
+        if: always() && matrix.suite == 'measurements'
+        run: python3 -B .github/retain.py
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.filter.outcome == 'success'
+        with:
+          name: qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/retained/*.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Adapter and grant controls
         if: matrix.suite == 'http'
         run: |

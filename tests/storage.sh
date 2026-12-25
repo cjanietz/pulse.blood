@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
 case "${1:-}" in
-    live|cluster|production) .tools/browser/bin/python -B tests/browser_inputs.py test ;;
+    live|cluster|production|load|performance) .tools/browser/bin/python -B tests/browser_inputs.py test ;;
     build|serve|test|policy|reader|worker|schema|faults|lock|grants|fetch|all) ;;
     *) echo "Select a storage suite" >&2; exit 2 ;;
 esac
@@ -44,8 +44,18 @@ if [ "$1" = grants ]; then
     exit
 fi
 case "$1" in
-    live|serve|build|cluster|production)
+    live|serve|build|cluster|production|load|performance)
         . "$root/tests/storage/assemble.sh"
+        if [ "$1" = performance ]; then
+            set -- durable
+            . "$root/tests/qualification/measure.sh"
+            exit
+        fi
+        if [ "$1" = load ]; then
+            blood build --release client.main -o "$work/server"
+            "$root/.tools/browser/bin/python" -B "$root/tests/qualification/load.py"
+            exit
+        fi
         if [ "$1" = cluster ] || [ "$1" = production ]; then
             mv client/server.blood saved
             mv client/operations.blood ops
