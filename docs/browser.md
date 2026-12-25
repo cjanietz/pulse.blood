@@ -1,0 +1,83 @@
+# Browser runtime
+
+## Run the two pages
+
+Use the [HTTP workspace](http.md) and its prepared packages. From the
+checkout root run the following commands with Blood 0.0.20 and Clang 16+.
+
+```sh
+sh tests/http.sh fetch
+sh tests/browser.sh serve
+```
+
+Open the printed /seats/7 URL in two browser profiles. Wait for Live.
+Reserve the seat. The second profile sees that somebody else has it.
+Release and switch profiles. Disable scripting to try the same POST and
+303 journey. Other people's changes then require a manual refresh.
+
+Visit /tasks/1 on the same origin in two tabs. Submit an empty title in one
+tab. Only that tab shows the field error. Rename to Coffee and watch the
+headings change in both tabs. Complete and Delete share one form. This
+minimal fixture demonstrates submitter selection, not a persistent board.
+Stop with Ctrl-C. The server discards all records and the guest signing key.
+
+## Application contract
+
+The [Blood host](../examples/live/server.blood.example) registers versioned
+same-origin assets. Both [views](../examples/live/app.blood.example) use
+the same [runtime](../assets/pulse.js) without a bundler or custom client
+scripts. The server owns the application model. Applications supply
+their own access policy, synchronous view and typed handlers.
+
+1. Install the checked page with the adapter. The live shell includes
+   data-protocol, data-build, data-mount and data-page on the body.
+   Give each region a stable numeric key under the main element with ID
+   pulse. Register the same keys when opening the mount.
+2. Use generated forms with a stable key, URL-encoded POST and the canonical
+   page path plus /action. The runtime captures successful controls before
+   sending, including the selected submitter. Search, file controls,
+   unsupported encodings, target overrides and unconnected forms use
+   native handling. When the runtime is unavailable, no setup is needed.
+3. Listen for the [v1 events](live.md) through one EventSource. The
+   connection status is separate from all regions. Equal revisions confirm
+   initial synchronization without changing the DOM. Only a strictly newer
+   matching root can replace a region. A ready event must cover every key.
+4. A pending form blocks duplicate activation. Its private acknowledgement
+   and HTTP status can arrive in either order. The POST body never replaces
+   HTML. A confirmed rejection releases pending state. If either signal
+   is lost for eight seconds the status reports uncertainty and Pulse
+   checks the mount by GET. Check the refreshed state before trying again.
+
+Pulse closes an interrupted stream, checks the mount with bounded retry
+intervals and resumes from full snapshots. On history restoration the
+runtime holds actions until the new connection synchronizes. An expired
+mount or incompatible build requires the fresh-page link. Denied access
+clears protected regions. A failed POST is never retried automatically.
+
+The runtime replaces complete roots and restores focus by stable ID where
+possible. Keep unsent work outside frequently replaced regions. Concurrent
+draft merging, caret and composition preservation are future board work.
+
+## Verify Chromium
+
+Install Python 3.11 with venv support. With HTTP dependencies prepared, run
+
+```sh
+sh tests/browser.sh fetch
+sh tests/browser.sh test
+```
+
+Preparation installs Playwright 1.58.0 and its Chromium headless shell
+145.0.7632.6. Tests check the prepared binary and [asset hashes](../tests/assets.json)
+before running. Review and refresh those SHA-256 values with any intentional
+asset change. Only preparation downloads packages. The independent browser
+CI job runs these commands on pull requests, main pushes and manual runs.
+A successful test prints seven passing journeys. Each run uses a temporary
+workspace and ephemeral loopback listener.
+
+The suite races isolated sessions, checks private feedback, forcibly
+replaces a real stream and drops a committed POST response. It also
+injects protocol events to test malformed roots, precision, pending
+commands, history callbacks and terminal recovery deterministically.
+The restoration check simulates persisted page lifecycle events. It
+does not measure browser history cache eligibility or proxy behavior.

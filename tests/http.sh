@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/pulse-http.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$work/pulse" "$work/pulse_http" "$work/client"
@@ -26,7 +26,7 @@ case "${1:-test}" in
         mkdir -p "$cache"
         cp -R .blood/pkgs "$cache/"
         exit ;;
-    test) ;;
+    test|serve|live|native|browser|build) ;;
     *) exit 2 ;;
 esac
 cp "$lock" .
@@ -35,7 +35,33 @@ mkdir .blood
 cp -R "$cache/pkgs" .blood/
 blood pkg lock --offline
 cmp "$lock" package.lock
+if [ "${1:-test}" != test ]; then
+    for src in "$root"/examples/live/*.blood.example; do
+        cp "$src" "client/$(basename "$src" .example)"
+    done
+    cp "$root"/assets/pulse.js "$root"/assets/pulse.css .
+    blood build client.main -o "$work/server"
+    case "$1" in
+        build) exit ;;
+        serve) ./server & ;;
+        native) python3 -B "$root/tests/http/native.py" & ;;
+        live) python3 -B "$root/tests/http/live.py" & ;;
+        browser) "$root/.tools/browser/bin/python" -B "$root/tests/browser.py" & ;;
+    esac
+    child=$!
+    trap 'kill "$child" 2>/dev/null || true; wait "$child" || true; exit 1' HUP INT TERM
+    wait "$child"
+    exit
+fi
+python3 "$root/tests/http/fixtures.py" >client/wire_tests.blood
+cp "$root/tests/http/stream.blood.example" client/stream_tests.blood
+for name in "wire fixtures" "stream budgets" "attachment lifecycle"; do
+    sh "$root/tests/run-one.sh" "client.$name"
+done
 sh "$root/tests/run-one.sh" "client.http response"
+sh "$root/tests/run-one.sh" "client.request boundaries"
+sh "$root/tests/run-one.sh" "client.policy"
+sh "$root/tests/run-one.sh" "client.failure recovery"
 refuse() {
     label=$1
     pattern=$2

@@ -1,0 +1,91 @@
+namespace client
+
+test "stream budgets" {
+    let cfg = pulse_http.stream_config()
+    assert cfg.max_queue_bytes == 65536 && cfg.heartbeat_ms == 15000 && cfg.write_timeout_ms > 0
+    assert pulse_http.accepted(.Queued) && pulse_http.accepted(.Sent)
+    assert !pulse_http.accepted(.Overflow) && !pulse_http.accepted(.Closed) && !pulse_http.accepted(.Stale)
+    let f = pulse_http.Frame { build: "1", mount: "1-1", target: "pulse-7", revision: "18446744073709551615",
+        html: "<div id=\"pulse-7\" data-revision=\"18446744073709551615\">é\nevent: forged</div>" }
+    let .Some(e) = f.encode("snapshot") else { assert false; return }
+    let limit = e.data.len + 56
+    assert f.encode("snapshot", limit) is .Some(_)
+    assert f.encode("snapshot", limit-1) is .None
+    assert !e.data.contains("\n")
+    let roundtrip = std.json.decode<pulse_http.Frame>(e.data) ?? { assert false; return }
+    assert roundtrip.html == f.html && roundtrip.revision == f.revision
+    f.html = "<div id=\"pulse-7\" data-revision=\"18446744073709551615\">"
+    assert f.encode("snapshot") is .None
+    for _i in 0..10000 { f.html.push("\n") }
+    f.html.push("</div>")
+    assert f.encode("snapshot", 16384) is .None
+}
+
+fn fixed(_scope: pulse.Scope) -> u64 { 1 }
+fn ok(_scope: pulse.Scope) -> bool { true }
+fn sample(mut b: pulse.Batch<u64>, _ctx: pulse_http.Context) {
+    b.region(1, 200) { v => v.render { h => h.p("active") } }
+}
+
+test "attachment lifecycle" {
+    let h = pulse_http.Hub.new(pulse.Pages.new(4, 50, 5))
+    h.max_streams = 1
+    let a = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
+    let i = h.open(a, 0, "/seats/7", "token", [1]) ?? 99
+    let j = h.open(a, 0, "/seats/7", "token", [1]) ?? 99
+    let old = http.ConnId { slot: 1, gen: 1 }
+    let new_id = http.ConnId { slot: 1, gen: 2 }
+    assert h.join(i, old, 1)
+    assert !h.join(j, new_id, 2)
+    assert h.join(i, new_id, 2)
+    h.closed(old, 3)
+    let reads = 0u64
+    let frames = h.frames(i, 10, ok, { _ =>
+        reads += 1
+        if reads == 1 { 1u64 } else { 2u64 }
+    }, sample) ?? []
+    assert reads == 4
+    assert frames.len() == 2 && frames[1].kind == "ready"
+    let unrelated = a
+    unrelated.tenant += 1
+    h.invalidate(unrelated)
+    assert (h.frames(i, 10, ok, fixed, sample) ?? []).len() == 0
+    let routes: Vec<pulse_http.Route> = [.{ name: "seats", prefix: "/seats" }]
+    for _i in 0..10 { h.invalidate(a) }
+    assert h.outcome(i, .Committed, "req", "/seats/7", routes) is .Some(_)
+    for _i in 0..10 { h.invalidate(a) }
+    let burst = h.frames(i, 11, ok, fixed, sample) ?? []
+    assert burst.len() == 2 && burst[0].kind == "ack" && burst[1].kind == "snapshot"
+    assert h.outcome(i, .Redirect, "nav", "/seats/7", routes) is .Some(_)
+    let nav = h.frames(i, 11, ok, fixed, sample) ?? []
+    assert nav.len() == 2 && nav[0].kind == "navigate" && nav[1].kind == "ack"
+    h.invalidate(a)
+    let checks = 0u64
+    let denied = h.frames(i, 11, { _ => checks += 1; checks == 1 }, fixed, sample)
+    assert denied is .None && checks == 2
+    assert h.frames(i, 11, ok, fixed) { _, _ => } is .None
+    assert h.frames(i, 11, ok, fixed, sample) is .Some(_)
+    for _i in 0..17 { let _reply = h.outcome(i, .Validation, "req", "", routes) }
+    assert h.frames(i, 12, ok, fixed, sample) is .None
+    h.closed(new_id, 12)
+    h.closed(new_id, 13)
+    assert h.join(i, old, 16)
+    h.closed(old, 18)
+    assert !h.join(i, new_id, 23)
+    assert h.join(j, new_id, 23)
+    let latest = h.frames(j, 23, ok, fixed, sample) ?? []
+    assert latest.len() == 2
+    for _i in 0..3 {
+        h.invalidate(a)
+        let _updated = h.frames(j, 23, ok, fixed, sample)
+    }
+    for _i in 0..2 { assert h.draw(j, 23, sample) is .Some(_) }
+    h.invalidate(a)
+    let jumped = h.frames(j, 23, ok, fixed, sample) ?? []
+    let message = std.json.decode<pulse_http.Frame>(jumped[0].data) ?? { assert false; return }
+    assert message.revision == "7" && message.html.contains("active")
+    for status in [pulse.Status.Denied, pulse.Status.Failure] {
+        let .Some(reply) = h.outcome(j, status, "req", "", routes) else { assert false; return }
+        assert reply.status == (if status == .Denied { 403 } else { 500 })
+    }
+}

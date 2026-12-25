@@ -1,0 +1,182 @@
+namespace pulse_http
+
+pub struct Attachment {
+    socket: http.ConnId
+    token: pulse.Connection
+    ready: bool = false
+    cursor: u64 = 0
+    dirty: bool = true
+    only: Option<u64> = .None
+    controls: Vec<Event> = []
+    overflow: bool = false
+}
+
+fn envelope(p: Page) -> Frame {
+    Frame { build: "${p.scope.build}", mount: p.mount.wire() }
+}
+
+pub fn Hub.join(mut h: Hub, i: u64, id: http.ConnId, now: u64) -> bool {
+    let count = 0u64
+    for p in h.slots { if p.stream is .Some(_) { count += 1 } }
+    if count >= h.max_streams && h.slots[i].stream is .None { return false }
+    let token = h.pages.attach(h.slots[i].mount, h.slots[i].scope, now) ?? return false
+    if h.slots[i].stream is .Some(old) { h.retired.push(old.socket) }
+    h.slots[i].stream = .Some(Attachment { socket: id, token })
+    true
+}
+
+pub fn Hub.closed(mut h: Hub, id: http.ConnId, now: u64) {
+    for i in 0..h.slots.len() {
+        let .Some(link) = h.slots[i].stream else { continue }
+        if link.socket != id { continue }
+        let _ok = h.pages.detach(link.token, now)
+        h.slots[i].stream = .None
+        return
+    }
+}
+
+pub fn Hub.request_id(h: Hub, i: u64, req: http.RequestHead, rx: [u8]) -> Result<str,u16> {
+    let live = header(rx, req, "Pulse-Live") ?? return .Err(400)
+    if live == "" { return .Ok("") }
+    let request = header(rx, req, "Pulse-Request-Id") ?? return .Err(400)
+    let serial = header(rx, req, "Pulse-Attachment") ?? return .Err(400)
+    if live != "1" || request == "" || request.len > 64 { return .Err(400) }
+    let bytes: [u8] = request
+    for b in bytes {
+        if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45) { return .Err(400) }
+    }
+    let .Some(link) = h.slots[i].stream else { return .Err(409) }
+    if !link.ready || serial != "${link.socket.raw()}" { return .Err(409) }
+    .Ok(request.clone())
+}
+
+fn enqueue(mut link: Attachment, event: Option<Event>) {
+    if link.controls.len() >= 16 { link.overflow = true; return }
+    match event {
+        .None => link.overflow = true
+        .Some(item) => link.controls.push(item.clone())
+    }
+}
+
+pub fn Hub.invalidate(mut h: Hub, who: pulse.Scope) {
+    for i in 0..h.slots.len() {
+        let other = h.slots[i].scope
+        if other.tenant != who.tenant || other.route != who.route { continue }
+        if h.slots[i].stream is .Some(current) {
+            let link = current.clone()
+            link.dirty = true
+            link.only = .None
+            h.slots[i].stream = .Some(move link)
+        }
+    }
+}
+
+pub fn Hub.outcome(mut h: Hub, i: u64, status: pulse.Status, request: str, dest: str, routes: [Route], feedback: Option<u64> = .None) -> Option<http.Response> {
+    if status == .Committed {
+        let who = h.slots[i].scope
+        h.invalidate(who)
+    }
+    if request == "" { return .None }
+    let code: u16 = match status {
+        .Validation => 422
+        .Conflict => 409
+        .Denied => { return .Some(http.Response.text(403, "Denied")) }
+        .Failure | .Inactive | .Reconcile => { return .Some(failure()) }
+        .Redirect => {
+            if !location(routes, dest) { return .Some(failure()) }
+            204
+        }
+        .Committed | .Unchanged => 204
+    }
+    let .Some(old) = h.slots[i].stream else { return .Some(failure()) }
+    let link = old.clone()
+    let ack = envelope(h.slots[i])
+    ack.request = request.clone()
+    ack.outcome = "${code}"
+    if status == .Redirect {
+        // Deliver navigation while the request is still pending, even when
+        // the HTTP result reached the browser before this batch.
+        let nav = envelope(h.slots[i])
+        nav.request = request.clone()
+        nav.destination = dest.clone()
+        enqueue(mut link, nav.encode("navigate"))
+    } else {
+        // A shared refresh or two distinct pending targets require the full view.
+        if status == .Validation && !link.dirty { link.only = feedback }
+        else { link.only = .None }
+        link.dirty = true
+    }
+    enqueue(mut link, ack.encode("ack"))
+    h.slots[i].stream = .Some(move link)
+    .Some(http.Response.text(code, "").with_header("Pulse-Request-Id", request.clone()))
+}
+
+// A synchronous reactor turn serializes reads and writes. The next dispatch
+// cannot enter a handler between this read and its ready marker.
+pub fn Hub.frames(mut h: Hub, i: u64, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64,
+    view: (mut pulse.Batch<u64>, Context) -> ()) -> Option<Vec<Event>> {
+    let .Some(old) = h.slots[i].stream else { return .None }
+    let scope = h.slots[i].scope
+    if old.overflow || !allowed(scope) { return .None }
+    let link = old.clone()
+    let events = link.controls.clone()
+    link.controls = []
+    if link.dirty {
+        // Re-read if an external projection moved during a synchronous render.
+        let stable = false
+        for _attempt in 0..3 {
+            let before = version(scope)
+            let _doc = h.draw(i, now, view, link.only) ?? return .None
+            if before == version(scope) { stable = true; break }
+        }
+        if !stable { return .None }
+        let p = h.slots[i]
+        let ready = envelope(p)
+        for key in p.keys {
+            if link.only is .Some(selected) && selected != key { continue }
+            let r = p.screen.snapshot(h.pages, scope, now, key) ?? return .None
+            let f = envelope(p)
+            f.target = "pulse-${key}"
+            f.revision = "${r.revision}"
+            f.html = r.html.read().to_owned()
+            events.push(f.encode("snapshot") ?? return .None)
+            ready.regions.push(f.target.clone())
+        }
+        if ready.regions.len() == 0 || !allowed(scope) { return .None }
+        if !link.ready {
+            ready.attachment = "${link.socket.raw()}"
+            events.push(ready.encode("ready") ?? return .None)
+            link.ready = true
+        }
+        link.dirty = false
+        link.only = .None
+    }
+    link.cursor += events.len()
+    h.slots[i].stream = .Some(move link)
+    .Some(move events)
+}
+
+pub fn Hub.flush(mut h: Hub, mut reactor: http.Reactor, transport: http.SocketTransport, now: u64,
+    allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, view: (mut pulse.Batch<u64>, Context) -> ()) needs { std.sys.Net, std.sys.Poll } {
+    for old in h.retired { let _closed = reactor.close_stream_sockets(transport, old) }
+    h.retired = []
+    for i in 0..h.slots.len() {
+        let .Some(link) = h.slots[i].stream else { continue }
+        let id = link.socket
+        let cursor = link.cursor
+        if !link.dirty && !link.overflow && link.controls.len() == 0 { continue }
+        let .Some(events) = h.frames(i, now, allowed, version, view) else {
+            let _closed = reactor.close_stream_sockets(transport, id)
+            h.closed(id, now)
+            continue
+        }
+        for event in events {
+            cursor += 1
+            if !allowed(h.slots[i].scope) || !accepted(reactor.push_sse_sockets(transport, id, event.kind, "${cursor}", event.data, now)) {
+                let _closed = reactor.close_stream_sockets(transport, id)
+                h.closed(id, now)
+                break
+            }
+        }
+    }
+}

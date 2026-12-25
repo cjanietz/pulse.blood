@@ -21,8 +21,8 @@ jobs:
         suite: >-
           ${{ fromJSON(
             github.event_name == 'schedule' && '["asan", "ubsan"]' ||
-            github.event_name == 'workflow_dispatch' && '["verify", "http", "asan", "ubsan"]' ||
-            '["verify", "http"]'
+            github.event_name == 'workflow_dispatch' && '["verify", "http", "browser", "asan", "ubsan"]' ||
+            '["verify", "http", "browser"]'
           ) }}
     steps:
       - uses: actions/checkout@v4
@@ -45,14 +45,24 @@ jobs:
         env:
           SUITE: ${{ matrix.suite }}
         run: |
-          if [ "$SUITE" = http ]; then
+          if [ "$SUITE" = http ] || [ "$SUITE" = browser ]; then
             sh tests/http.sh fetch
           else
             sh tests/prepare.sh
           fi
+      - name: Live and native Chromium journeys
+        if: matrix.suite == 'browser'
+        timeout-minutes: 8
+        run: |
+          sh tests/browser.sh fetch
+          sh tests/browser.sh test
       - name: Adapter and grant controls
         if: matrix.suite == 'http'
-        run: sh tests/http.sh test
+        run: |
+          sh tests/http.sh test
+          sh tests/http.sh native
+          sh tests/http.sh live
+          sh tests/http/pressure.sh
       - name: Verify package and consumer
         if: matrix.suite == 'verify'
         run: sh tests/verify.sh

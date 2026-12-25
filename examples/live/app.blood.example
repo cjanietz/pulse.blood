@@ -1,0 +1,76 @@
+namespace client
+
+@derive(Copy, Eq)
+enum Action { Reserve, Release, Rename, Complete, Delete }
+struct Model { owner: u64 = 0, version: u64 = 0, title: str = "Tea", done: bool = false }
+
+fn actions(task: bool) -> Result<pulse.Actions<Action>,pulse.Invalid> {
+    if task {
+        return pulse.bindings<Action>([
+            .{ name: "rename", message: .Rename, guarded: true, fields: ["title"] },
+            .{ name: "complete", message: .Complete, guarded: true },
+            .{ name: "delete", message: .Delete, guarded: true }
+        ])
+    }
+    return pulse.bindings<Action>([
+        .{ name: "reserve", message: .Reserve, guarded: true },
+        .{ name: "release", message: .Release, guarded: true }
+    ])
+}
+
+fn update(model: Model, input: pulse.Input<Action>, who: pulse.Scope) -> pulse.Decision<Model,u64> {
+    let draft = if input.message == .Rename { input.fields[0].value.clone() } else { "" }
+    if input.message == .Release && model.owner != who.principal { return .Denied }
+    if input.version != .Some(model.version) { return .Conflict { draft: move draft } }
+    let next = model.clone()
+    match input.message {
+        .Reserve => {
+            if model.owner != 0 { return .Conflict { draft: "" } }
+            next.owner = who.principal
+        }
+        .Release => next.owner = 0
+        .Rename => {
+            if draft == "" || draft.len > 100 { return .Validation { draft: move draft, error: "Use 1 to 100 bytes." } }
+            next.title = move draft
+        }
+        .Complete => next.done = true
+        .Delete => next.title = ""
+    }
+    next.version += 1
+    .Commit { model: move next, topics: [who.route] }
+}
+
+fn view(mut batch: pulse.Batch<u64>, ctx: pulse_http.Context, model: Model) {
+    let task = ctx.scope.route == 2
+    let .Ok(bindings) = actions(task) else { return }
+    let action = "${ctx.path}/action"
+    let version = model.version
+    if !task {
+        batch.region(1, 16384) { v =>
+            v.render { h => h.h1("The last seat") }
+            if ctx.error != "" { v.status(ctx.error) }
+            let free = model.owner == 0
+            if !free && model.owner != ctx.scope.principal {
+                v.render { h => h.p("Someone else has the seat.") }
+            } else {
+                v.render { h => h.p(if free { "One seat is available." } else { "You have the seat." }) }
+                v.form(bindings, .{ key: 1, action: action.clone(), csrf: ctx.csrf.clone(), version: .Some(version),
+                    choices: [.{ event: if free { "reserve" } else { "release" }, label: if free { "Reserve seat" } else { "Release seat" } }] })
+            }
+        }
+        return
+    }
+    batch.region(1, 16384) { v =>
+        v.render { h =>
+            h.h1(if model.title == "" { "Deleted" } else { model.title.clone() })
+            if model.done { h.p("Completed") }
+        }
+        v.form(bindings, .{ key: 1, action: action.clone(), csrf: ctx.csrf.clone(), version: .Some(version),
+            choices: [.{ event: "complete", label: "Complete" }, .{ event: "delete", label: "Delete" }] })
+    }
+    batch.region(2, 16384) { v =>
+        v.form(bindings, .{ key: 2, action: action.clone(), csrf: ctx.csrf.clone(), version: .Some(version),
+            choices: [.{ event: "rename", label: "Rename" }],
+            fields: [.{ name: "title", label: "Title", value: if ctx.error == "" { model.title.clone() } else { ctx.draft.clone() }, error: ctx.error.clone() }] })
+    }
+}

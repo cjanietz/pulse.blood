@@ -3,8 +3,24 @@
 Build server-driven pages in Blood with typed actions and checked HTML.
 Pulse 0.1.0 is a development package. The core needs no host grants.
 It provides page state, typed transitions, named regions and native forms.
-The optional HTTP package currently converts completed HTML into responses.
-Request handling, event streams and browser synchronization are planned.
+The optional HTTP adapter handles requests and delivers personalized HTML
+over one event stream per page. The bundled script enhances ordinary forms.
+
+## Try a live reservation
+
+With the Blood toolchain described below, run
+
+```sh
+sh tests/http.sh fetch
+sh tests/http.sh serve
+```
+
+Open the printed URL in a regular and a private window. Reserve the seat.
+Only its owner sees Release. The other window updates automatically.
+Use Ctrl-C to stop the server and discard its in-memory state.
+See the [Blood application](examples/live/app.blood.example),
+[wire contract](docs/live.md) and [browser guide](docs/browser.md).
+The guest example is for local development only.
 
 ## Try it locally
 

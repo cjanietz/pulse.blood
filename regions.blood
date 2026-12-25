@@ -51,16 +51,18 @@ pub fn View.claim<T: Copy + Eq>(mut v: View<T>, id: str) {
 pub struct Batch<T: Copy + Eq> {
     priv page: Mount
     priv base: u64
+    priv only: Option<u64>
     priv staged: Vec<Region<T>> = []
     priv failure: Option<RenderFailure> = .None
 }
 
-pub fn Screen.begin<T: Copy + Eq>(s: Screen<T>) -> Batch<T> {
-    Batch { page: s.page, base: s.epoch }
+pub fn Screen.begin<T: Copy + Eq>(s: Screen<T>, only: Option<u64> = .None) -> Batch<T> {
+    Batch { page: s.page, base: s.epoch, only }
 }
 
 pub fn Batch.region<T: Copy + Eq>(mut b: Batch<T>, key: u64, limit: u64,
     body: (mut View<T>) -> ()) {
+    if b.only is .Some(selected) && selected != key { return }
     if b.failure is .Some(_) { return }
     for r in b.staged {
         if r.key == key { b.failure = .Some(.Duplicate); return }

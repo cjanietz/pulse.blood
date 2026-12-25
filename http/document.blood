@@ -1,0 +1,29 @@
+namespace pulse_http
+
+// Build the enhanced shell from the exact checked roots installed by draw.
+pub fn Hub.document(h: Hub, i: u64, now: u64, title: str) -> Option<html_dsl.Html> {
+    let p = h.slots[i]
+    let roots: Vec<html_dsl.Html> = []
+    for key in p.keys {
+        let r = p.screen.snapshot(h.pages, p.scope, now, key) ?? return .None
+        roots.push(r.html.clone())
+    }
+    let attrs = html_dsl.Attrs.new().data("protocol", "1").data("build", "${p.scope.build}")
+        .data("mount", p.mount.wire()).data("page", p.path)
+    let .Ok(doc) = html_dsl.document_limited(.{ max_output_bytes: 65536 }) { h =>
+        h.head { head =>
+            head.meta_charset("utf-8")
+            head.meta(.{ name: "viewport", content: "width=device-width, initial-scale=1" })
+            head.title(title)
+            head.link_resource(.{ rel: "stylesheet", href: "/pulse-v1.css" })
+            head.external_script(.{ src: "/pulse-v1.js", deferred: true })
+        }
+        h.body(attrs.clone()) { body =>
+            body.main_block(html_dsl.Attrs.id("pulse")) { main =>
+                for root in roots { main.insert(root) }
+            }
+            body.p("Refresh to see changes.", html_dsl.Attrs.id("connection").role("status").tabindex(-1))
+        }
+    } else { return .None }
+    .Some(move doc)
+}

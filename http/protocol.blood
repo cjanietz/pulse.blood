@@ -1,0 +1,55 @@
+namespace pulse_http
+
+@derive(std.Json)
+pub struct Frame {
+    protocol: str = "1"
+    build: str
+    mount: str
+    target: str = ""
+    revision: str = ""
+    html: str = ""
+    attachment: str = ""
+    regions: Vec<str> = []
+    request: str = ""
+    outcome: str = ""
+    destination: str = ""
+    mode: str = ""
+}
+
+pub fn Frame.valid(f: Frame, kind: str) -> bool {
+    if f.protocol != "1" || f.mount == "" || f.build == "" { return false }
+    match kind {
+        "snapshot" => {
+            let rev = std.num.parse_u64(f.revision) ?? return false
+            let root = "<div id=\"${f.target}\" data-revision=\"${rev}\">"
+            f.target.starts_with("pulse-") && f.revision == "${rev}" && f.html.starts_with(root) && f.html.ends_with("</div>")
+        }
+        "ready" => f.attachment != "" && f.regions.len() > 0
+        "ack" => f.request != "" && (f.outcome == "204" || f.outcome == "409" || f.outcome == "422")
+        "resync" => f.mode == "resume" || f.mode == "fresh"
+        "navigate" => f.request != "" && f.destination.starts_with("/") && !f.destination.starts_with("//") && !f.destination.contains("\\")
+        "access-lost" => f.html == "" && f.request == "" && f.destination == ""
+        _ => false
+    }
+}
+
+pub struct Event { kind: str, data: str }
+
+pub fn Frame.encode(f: Frame, kind: str, limit: u64 = 49152) -> Option<Event> {
+    if !f.valid(kind) { return .None }
+    let data = std.json.encode(f)
+    // Reserve room for the longest cursor and event separators in the byte budget.
+    if data.len + kind.len + 48 > limit { return .None }
+    .Some(Event { kind: kind.clone(), data: move data })
+}
+
+pub fn accepted(result: http.SsePush) -> bool {
+    match result {
+        .Queued | .Sent => true
+        .Overflow | .Closed | .Stale => false
+    }
+}
+
+pub fn stream_config() -> http.SseConfig {
+    http.SseConfig { max_queue_bytes: 65536, heartbeat_ms: 15000, write_timeout_ms: 10000 }
+}

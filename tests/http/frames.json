@@ -1,0 +1,220 @@
+[
+  {
+    "kind": "snapshot",
+    "valid": true,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "pulse-1",
+      "revision": "9007199254740993",
+      "html": "<div id=\"pulse-1\" data-revision=\"9007199254740993\">Ä\nevent: forged</div>",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    }
+  },
+  {
+    "kind": "snapshot",
+    "valid": false,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "pulse-1",
+      "revision": "3",
+      "html": "<div id=\"pulse-1\" data-revision=\"9007199254740993\">Ä\nevent: forged</div>",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    }
+  },
+  {
+    "kind": "ready",
+    "valid": true,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "",
+      "revision": "",
+      "html": "",
+      "attachment": "1",
+      "regions": [
+        "pulse-1"
+      ],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    }
+  },
+  {
+    "kind": "ready",
+    "valid": false,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "",
+      "revision": "",
+      "html": "",
+      "attachment": "1",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    }
+  },
+  {
+    "kind": "ack",
+    "valid": true,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "",
+      "revision": "",
+      "html": "",
+      "attachment": "",
+      "regions": [],
+      "request": "1",
+      "outcome": "204",
+      "destination": "",
+      "mode": ""
+    }
+  },
+  {
+    "kind": "ack",
+    "valid": false,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "",
+      "revision": "",
+      "html": "",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "204",
+      "destination": "",
+      "mode": ""
+    }
+  },
+  {
+    "kind": "navigate",
+    "valid": true,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "",
+      "revision": "",
+      "html": "",
+      "attachment": "",
+      "regions": [],
+      "request": "1",
+      "outcome": "",
+      "destination": "/seats/7",
+      "mode": ""
+    }
+  },
+  {
+    "kind": "navigate",
+    "valid": false,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "",
+      "revision": "",
+      "html": "",
+      "attachment": "",
+      "regions": [],
+      "request": "1",
+      "outcome": "",
+      "destination": "//evil.test",
+      "mode": ""
+    }
+  },
+  {
+    "kind": "resync",
+    "valid": true,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "",
+      "revision": "",
+      "html": "",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": "resume"
+    }
+  },
+  {
+    "kind": "resync",
+    "valid": false,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "",
+      "revision": "",
+      "html": "",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": "other"
+    }
+  },
+  {
+    "kind": "access-lost",
+    "valid": true,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "",
+      "revision": "",
+      "html": "",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    }
+  },
+  {
+    "kind": "access-lost",
+    "valid": false,
+    "data": {
+      "protocol": "1",
+      "build": "1",
+      "mount": "1-1",
+      "target": "",
+      "revision": "",
+      "html": "forbidden",
+      "attachment": "",
+      "regions": [],
+      "request": "",
+      "outcome": "",
+      "destination": "",
+      "mode": ""
+    }
+  }
+]

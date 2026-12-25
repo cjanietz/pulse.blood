@@ -1,0 +1,54 @@
+namespace pulse_http
+
+pub struct Policy { origin: str, production: bool = true, guest: bool = false }
+
+pub fn Policy.valid(p: Policy) -> bool {
+    if p.origin.contains("?") || p.origin.contains("#") || p.origin.contains("@") ||
+        p.origin.contains("\\") || p.origin.contains(" ") { return false }
+    if p.production {
+        return !p.guest && p.origin.starts_with("https://") && p.origin.len > 8 && p.origin.split("/").len() == 3
+    }
+    p.origin.starts_with("http://127.0.0.1:") && p.origin.split("/").len() == 3
+}
+
+pub fn Policy.cookie(p: Policy, value: str) -> Option<str> {
+    if !p.valid() { return .None }
+    http.Cookie.format("pulse", value, .{ secure: p.production, same_site: .Strict, path: "/" })
+}
+
+pub fn csrf(key: [u8], who: pulse.Scope) -> str {
+    http.Cookie.sign(key, "csrf-${who.session}-${who.principal}-${who.tenant}")
+}
+
+pub fn Policy.permits(p: Policy, origin: str, token: str, key: [u8], who: pulse.Scope) -> bool {
+    if !p.valid() || origin != p.origin { return false }
+    let proof = http.Cookie.verify(key, token) ?? return false
+    proof == "csrf-${who.session}-${who.principal}-${who.tenant}"
+}
+
+pub fn protect(move reply: http.Response) -> http.Response {
+    reply.with_header("Cache-Control", "private, no-store")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
+}
+
+pub fn failure() -> http.Response {
+    http.Response.text(500, "Unable to confirm the result. Open the page again to check current state.")
+}
+
+pub fn location(routes: [Route], destination: str) -> bool {
+    if !destination.starts_with("/") || destination.starts_with("//") || destination.contains("\\") { return false }
+    let .Ok(t) = resolve(routes, destination, "") else { return false }
+    for r in routes {
+        if r.name == t.name && t.endpoint is .Page && destination == "${r.prefix}/${t.resource}" { return true }
+    }
+    false
+}
+
+pub fn fresh(path: str) -> http.Response {
+    let .Ok(html) = html_dsl.document_limited(.{ max_output_bytes: 4096 }) { h =>
+        h.head { head => head.title("Expired page") }
+        h.body { b => b.link(.{ href: path.clone() }, "Open a fresh page") }
+    } else { return failure() }
+    response(409, move html)
+}

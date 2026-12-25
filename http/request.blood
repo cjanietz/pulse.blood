@@ -1,0 +1,101 @@
+namespace pulse_http
+
+pub struct Route { name: str, prefix: str, asset: bool = false }
+pub enum Endpoint { Page, Action, Asset, Events, Status }
+pub struct Target { name: str, resource: u64, page: u64, endpoint: Endpoint }
+
+pub fn routes_valid(routes: [Route]) -> bool {
+    let names = Set.new<str>()
+    let prefixes = Set.new<str>()
+    for r in routes {
+        if r.name == "" || !r.prefix.starts_with("/") || r.prefix.starts_with("//") ||
+            r.prefix.contains("\\") || r.prefix.contains("?") ||
+            !names.insert(r.name.clone()) || !prefixes.insert(r.prefix.clone()) { return false }
+        for other in routes {
+            if !other.asset && r.prefix.starts_with("${other.prefix}/") { return false }
+        }
+    }
+    true
+}
+
+fn decode(raw: str) -> Option<str> {
+    let out = ""
+    try { std.url.decode_component(raw, mut out)? }
+    catch { std.Malformed { at: _ } => { return .None } }
+    .Some(move out)
+}
+
+pub fn resolve(routes: [Route], path: str, query: str) -> Result<Target,u16> {
+    for r in routes {
+        if r.asset {
+            if r.prefix == path { return .Ok(Target { name: r.name.clone(), resource: 0, page: 0, endpoint: .Asset }) }
+            continue
+        }
+        let start = "${r.prefix}/"
+        if !path.starts_with(start) { continue }
+        let parts = path[start.len..path.len].clone().split("/")
+        let endpoint = if parts.len() == 1 { Endpoint.Page }
+            else if parts.len() != 2 { return .Err(404) }
+            else { match parts[1] {
+                "action" => Endpoint.Action
+                "events" => Endpoint.Events
+                "status" => Endpoint.Status
+                _ => { return .Err(404) }
+            } }
+        let resource = std.num.parse_u64(decode(parts[0]) ?? return .Err(400)) ?? return .Err(400)
+        let page = 1u64
+        if query != "" {
+            let q = query.split("=")
+            if q.len() != 2 || q[0] != "page" { return .Err(400) }
+            page = std.num.parse_u64(decode(q[1]) ?? return .Err(400)) ?? return .Err(400)
+        }
+        return .Ok(Target { name: r.name.clone(), resource, page, endpoint })
+    }
+    .Err(404)
+}
+
+pub struct Submission {
+    mount: str = ""
+    csrf: str = ""
+    fields: Vec<pulse.Field> = []
+}
+
+pub fn submission(media: str, body: str) -> Result<Submission,u16> {
+    if !media.split(";")[0].eq_ignore_ascii_case("application/x-www-form-urlencoded") { return .Err(415) }
+    if body.len > 4096 { return .Err(413) }
+    let parts = body.split("&")
+    if parts.len() > 32 { return .Err(413) }
+    let seen = Set.new<str>()
+    let data = Submission {}
+    for pair in parts {
+        let bytes: [u8] = pair
+        let i = std.bytes.find_byte(bytes, 0, bytes.len, 61)
+        if i == 0 || i == bytes.len { return .Err(400) }
+        let name = decode(pair[0..i].clone()) ?? return .Err(400)
+        let value = decode(pair[i+1..pair.len].clone()) ?? return .Err(400)
+        if name.len > 64 || value.len > 2048 { return .Err(413) }
+        if !seen.insert(name.clone()) { return .Err(400) }
+        match name {
+            "mount" => data.mount = move value
+            "csrf" => data.csrf = move value
+            _ => data.fields.push(pulse.Field { name: move name, value: move value })
+        }
+    }
+    if data.csrf == "" { return .Err(403) }
+    if data.mount == "" { return .Err(400) }
+    .Ok(move data)
+}
+
+// Reject duplicated headers instead of accepting the first credential.
+pub fn header(rx: [u8], head: http.RequestHead, name: str) -> Option<str> {
+    let start = head.headers.off.to_u64()
+    let raw = http.text(rx, start, start + head.headers.len.to_u64()) ?? return .None
+    let count = 0u64
+    for line in raw.split("\r\n") {
+        if line.len > name.len && line.byte(name.len) == 58 && line[0..name.len].clone().eq_ignore_ascii_case(name) { count += 1 }
+    }
+    if count > 1 { return .None }
+    let span = http.header(rx, head, name) ?? return .Some("")
+    let off = span.off.to_u64()
+    .Some(http.text(rx, off, off + span.len.to_u64()) ?? return .None)
+}

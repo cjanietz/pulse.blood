@@ -5,4 +5,94 @@ test "http response" {
     let .Ok(page) = pulse.fragment(100) { h => h.p(asset) } else { assert false; return }
     let reply = pulse_http.response(200, move page)
     assert reply.body == http.Body.Text("<p>Pulse fixture</p>")
+    let pages = pulse.Pages.new(2, 20, 5)
+    let scope = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
+    let .Ok(page_id) = pages.mount(1, scope, true, 0) { _ => } else { assert false; return }
+    let .Ok(actions) = pulse.bindings<u64>([.{ name: "reserve", message: 1 }]) else { assert false; return }
+    let pairs: Vec<pulse.Field> = [.{ name: "event", value: "reserve" }]
+    assert actions.decode(pairs) is .Ok(_)
+    let screen = pulse.screen<u64>(page_id)
+    let batch = screen.begin()
+    batch.region(1, 4096) { v =>
+        v.form(actions, .{ key: 1, action: "/action", csrf: "token", choices: [.{ event: "reserve", label: "Reserve" }] })
+    }
+    assert screen.install(pages, scope, 1, move batch) is .Ok(_)
+}
+
+test "request boundaries" {
+    let routes: Vec<pulse_http.Route> = [.{ name: "seat", prefix: "/seats" }, .{ name: "js", prefix: "/v1.js", asset: true }]
+    assert pulse_http.routes_valid(routes)
+    assert !pulse_http.routes_valid([routes[0].clone(), routes[0].clone()])
+    let .Ok(t) = pulse_http.resolve(routes, "/seats/%37/action", "page=2") else { assert false; return }
+    assert t.page == 2 && t.resource == 7 && t.endpoint is .Action
+    assert pulse_http.resolve(routes, "/seats/7", "page=2&page=3") is .Err(400)
+    assert pulse_http.resolve(routes, "/seats/18446744073709551616", "") is .Err(400)
+    assert pulse_http.resolve(routes, "/other", "") is .Err(404)
+    let media = "application/x-www-form-urlencoded"
+    let prefix = "csrf=ok&mount=1-1&"
+    for input in ["event=a&ev%65nt=b", "a=%zz", "a=%FF", "a=%", "a=%2"] {
+        assert pulse_http.submission(media, "${prefix}${input}") is .Err(400)
+    }
+    let long = ""
+    for _i in 0..2048 { long.push("x") }
+    assert pulse_http.submission(media, "${prefix}a=${long}x") is .Err(413)
+    let exact = "${prefix}a=${long}&b="
+    while exact.len < 4096 { exact.push("y") }
+    assert pulse_http.submission(media, exact) is .Ok(_)
+    assert pulse_http.submission(media, "${exact}x") is .Err(413)
+    let many = prefix.clone()
+    for i in 0..31 { many.push("f${i}=0&") }
+    assert pulse_http.submission(media, many) is .Err(413)
+    assert pulse_http.submission("text/plain", prefix) is .Err(415)
+}
+
+test "policy" {
+    let p = pulse_http.Policy { origin: "https://example.test" }
+    assert p.valid()
+    let cookie = p.cookie("demo") ?? ""
+    assert cookie.contains("HttpOnly") && cookie.contains("Secure") && cookie.contains("SameSite=Strict") && cookie.contains("Path=/")
+    let insecure = pulse_http.Policy { origin: "https://example.test", guest: true }
+    let empty = pulse_http.Policy { origin: "" }
+    assert !insecure.valid() && !empty.valid()
+    let routes: Vec<pulse_http.Route> = [.{ name: "seat", prefix: "/seats" }]
+    assert pulse_http.location(routes, "/seats/7")
+    for url in ["//evil.test", "https://evil.test", "/other/1", "/seats/7/action"] {
+        assert !pulse_http.location(routes, url)
+    }
+}
+
+test "failure recovery" {
+    let h = pulse_http.Hub.new(pulse.Pages.new(1, 10, 5))
+    let who = pulse.Scope { session: 1, principal: 2, tenant: 3, route: 4, build: 5 }
+    let i = h.open(who, 0, "/seats/7", "token", [1]) ?? 99
+    assert i == 0
+    assert h.draw(i, 0) { b, _ => b.region(1, 1) { _ => } } is .None
+    h.discard(i)
+    assert h.pages.len() == 0 && h.slots.len() == 0
+    let j = h.open(who, 1, "/seats/7", "token", [1]) ?? 99
+    let mount = h.slots[j].mount
+    let model = 0u64
+    let calls = 0u64
+    let result: pulse.Outcome<u64> = h.pages.update(mount, who, 2, mut model, 1u64) { _, _, _ =>
+        calls += 1
+        .Commit { model: 1, topics: [1] }
+    }
+    assert result.status == .Committed
+    assert h.draw(j, 2) { b, _ => b.region(1, 1) { _ => } } is .None
+    assert model == 1 && calls == 1
+    let uncertain: pulse.Outcome<u64> = h.pages.update(mount, who, 3, mut model, 1u64) { _, _, _ =>
+        calls += 1
+        .Reconcile
+    }
+    let r = pulse_http.native(uncertain.status, "", []) { _ => http.Response.text(200, "secret") }
+    assert r.status == 500 && calls == 2 && model == 1
+    for id in 0..5 {
+        let other = who
+        if id == 0 { other.session += 1 }
+        if id == 1 { other.principal += 1 }
+        if id == 2 { other.tenant += 1 }
+        if id == 3 { other.route += 1 }
+        if id == 4 { other.build += 1 }
+        assert h.lookup(mount.wire(), other, 3) is .Err(_)
+    }
 }
