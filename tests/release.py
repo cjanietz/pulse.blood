@@ -15,7 +15,7 @@ URL = "https://github.com/"+r.REPO
 DESTINATIONS = {"local": [], "remote": [URL, URL+"/security/advisories/new"],
                 "released": [URL+"/releases/tag/"+TAG]}
 CHECKS = {
-    "local": "history provenance contract budget manual limitations",
+    "local": "history provenance contract budget support limitations",
     "remote": "authorization owner settings anonymous-clone reporting links sha main http board durable archive-guide performance",
     "released": "authorization tag release-page reporting links sha offline zip tar native live editing durable archive-guide"
 }
@@ -93,7 +93,7 @@ def decide(stage, sha):
         (RELEASE/(item+".json")).unlink(missing_ok=True)
     identity = r.validate(sha)["identity"]
     dist.audit(sha)
-    evidence = {"summary":digest(r.SUMMARY), "manual":r.manual()}
+    evidence = {"summary":digest(r.SUMMARY), "support":digest(ROOT/"tests/support.json")}
     for current in STAGES[:index+1]:
         path = RELEASE/(current+"-review.json")
         data = read(path)

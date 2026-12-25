@@ -110,9 +110,9 @@ unverified. Keep form contents and personal data out of reports.
 | 4 · typing-ahead | Newer text survives the earlier acknowledgement with selection intact. |
 
 Run `python3 -B tests/qualification/accessibility.py check` to print the
-results. Pulse 1.0.0 requires passing IME observations in both browsers
-for the current build and platform. Screen-reader speech remains unverified
-and does not affect the decision. Use
+results. This optional check requires passing native IME observations in
+both browsers for the current build and platform. Neither native IME
+nor screen-reader speech is verified for 1.0.0. Use
 `python3 -B tests/qualification/accessibility.py controls` to verify the
 decision logic without producing review evidence.
 

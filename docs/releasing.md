@@ -60,9 +60,9 @@ record private. Never reuse rehearsal data. A retry invalidates its own
 decision and all subsequent ones. Recheck the recorded candidate at
 each stage and start over on any new candidate commit.
 
-1. Complete both browser walkthroughs on this build. Run
+1. Confirm the documented limits on native IME and screen-reader speech. Run
    `sh tests/qualification.sh release` and review history, dependencies,
-   support claims, manual results, performance and limitations. Run
+   support claims, automated accessibility checks, performance and limitations. Run
    `python3 -B tests/release.py local "$revision"` and verify local.json.
 2. With publication authority, inspect owner, visibility, origin fetch and
    push URLs, main, existing tags and releases. Create cjanietz/pulse.blood

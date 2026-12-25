@@ -99,7 +99,7 @@ class Release(unittest.TestCase):
                 r.save(folder/(stage+"-review.json"),record)
             with patch.object(rel,"RELEASE",folder), patch.object(r,"SUMMARY",summary), \
                  patch.object(r,"identity",return_value=identity), patch.object(rel.dist,"audit"), \
-                 patch.object(r,"validate",return_value=r.read(summary)), patch.object(r,"manual",return_value="test"):
+                 patch.object(r,"validate",return_value=r.read(summary)):
                 rel.decide("local",SHA)
                 rel.decide("remote",SHA)
                 self.assertEqual(r.read(folder/"remote.json")["evidence"]["parent"],r.digest(folder/"local.json"))

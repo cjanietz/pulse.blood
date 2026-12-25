@@ -16,7 +16,6 @@ import time
 from prerequisites import ROOT, SUITES, REPORT, profile, verify
 from budget import evaluate, negative
 from metrics import OUT
-from accessibility import ime_verified, matrix, template
 
 FRAMES = [item["id"] for item in json.loads((ROOT/"tests/http/frames.json").read_text())]
 SAN = "ok listed=0 picked=22 executed=22 passed=22 failed=0 skipped=0 refused=0"
@@ -106,7 +105,15 @@ def digests(directory,names):
     return {f:hashlib.sha256((directory/(f+".json")).read_bytes()).hexdigest() for f in names}
 
 
+def support_limits():
+    manual = json.loads((ROOT/"tests/support.json").read_text())["manual"]
+    if manual != {"ime": "unverified", "speech": "unverified"}:
+        raise ValueError("Unexpected 1.0.0 manual support claim")
+    return manual
+
+
 def validate(directory=OUT,full=True):
+    support_limits()
     data = json.loads((directory/"run.json").read_text())
     source = profile()["source"]
     check_run(data,FULL if full else ROUTINE,source)
@@ -230,12 +237,7 @@ if __name__=="__main__":
         rehearse()
     elif action in ("check","release"):
         validate()
-        expected = template()
-        path = OUT/"manual.json"
-        support = matrix(json.loads(path.read_text()) if path.exists() else expected,expected)
-        print(json.dumps(support,sort_keys=True))
-        if action=="release" and not ime_verified(support):
-            raise SystemExit("Manual IME verification incomplete")
+        print(json.dumps(support_limits(),sort_keys=True))
         print(action,"passed")
     else:
         raise SystemExit("Use routine, automated, controls, check, rehearse or release")

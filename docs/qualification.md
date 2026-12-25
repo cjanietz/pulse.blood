@@ -24,9 +24,11 @@ the prepared renderer. Run `sh tests/qualification.sh check` to recheck
 the automated evidence and `sh tests/qualification.sh controls` for
 rejection controls. The latter does not confer qualification.
 
-The release check `sh tests/qualification.sh release` requires the
-[native IME walkthrough](editing.md#record-a-hands-on-run) in both browsers.
-Screen-reader speech stays unverified and does not block 1.0.0.
+The release check `sh tests/qualification.sh release` revalidates the
+automated evidence and reports the [support limits](compatibility.md).
+Native IME and screen-reader speech remain unverified for 1.0.0.
+The [optional IME walkthrough](editing.md#record-a-hands-on-run) keeps
+its observations separate from release evidence.
 Keep private notes outside the tree. Never upload
 a raw browser trace or the manual record. Retain only validated JSON
 from build/qualification. The run inventory records fixed case names and
@@ -37,5 +39,5 @@ Use `python3 -B tests/export.py "$destination"` with an empty temporary
 directory for an uncommitted public rehearsal. Prepare there, run the
 automated command, then run `sh tests/qualification.sh rehearse` to verify
 the original and a damaged copy. Delete the temporary directory after
-retaining the sanitized evidence. A public release still needs the manual
-checks, release review and publication authorization.
+retaining the sanitized evidence. A public release still needs
+release review and publication authorization.

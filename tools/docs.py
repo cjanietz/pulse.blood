@@ -9,6 +9,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tests/qualification"))
 from runner import CATALOG, ROUTINE
+sys.path.insert(0,str(ROOT/"tests/http"))
 from engine import VERSIONS
 
 REPO = "https://github.com/cjanietz/pulse.blood"
@@ -83,10 +84,10 @@ def support(documents,data):
     require(data["evidence"]==dict(packages=["core","install","reference"],
         protocol=["conformance","http","migration"],browsers=["chromium","firefox","cleanup"],
         schema=["storage","cluster","production"]),name)
-    require(data["browsers"]==VERSIONS and data["manual"]=="unverified",name)
+    require(data["browsers"]==VERSIONS and data["manual"]==dict(ime="unverified",speech="unverified"),name)
     for field in [data["platform"],data["compiler"],data["store"],data["version"],
-                  *VERSIONS.values(),*data["automation"].values(),"Native IME unverified pending release qualification",
-                  "Screen-reader speech is unverified and outside the 1.0.0 release criteria.",
+                  *VERSIONS.values(),*data["automation"].values(),
+                  "Native IME and screen-reader speech remain unverified and are outside the 1.0.0 release criteria.",
                   "build 1, protocol 1","local schema 2"]:
         require(field in text,name)
     require(data["protocol"]==data["build"]==1 and data["schema"]==2,name)
@@ -127,6 +128,7 @@ def controls(docs,manifest,data):
     reject(lambda:support({**docs,key:docs[key].replace("/pulse-v1.js","/wrong.js")},data))
     reject(lambda:support({**docs,key:docs[key].replace(VERSIONS["firefox"],"999")},data))
     reject(lambda:support(docs,dict(data,evidence={})))
+    reject(lambda:support(docs,dict(data,manual=dict(ime="pass",speech="unverified"))))
     reject(lambda:support(docs,dict(data,platform="Linux")))
     reject(lambda:support(docs,dict(data,inventory=dict(data["inventory"],pulse="changed"))))
     reject(lambda:assets(docs,{"pulse.js":"changed","pulse.css":"changed"}))

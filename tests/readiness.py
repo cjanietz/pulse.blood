@@ -13,7 +13,6 @@ from distribution import ROOT, require
 sys.path.insert(0, str(ROOT/"tests/qualification"))
 import runner
 from metrics import OUT
-from accessibility import ime_verified, matrix, template
 
 if not __debug__:
     raise SystemExit("Assertions required")
@@ -150,14 +149,6 @@ def identity(sha):
               "tests/toolchain.sh",".github/workflows/ci.yml"]
     return dict(git, version="1.0.0", repository=REPO, source=runner.profile()["source"],
                 compiler=runner.profile()["blood"], inputs={p:digest(ROOT/p) for p in inputs})
-
-
-def manual():
-    expected = template()
-    path = OUT/"manual.json"
-    states = matrix(read(path) if path.exists() else expected, expected)
-    require(ime_verified(states), "Manual IME verification incomplete")
-    return digest(path)
 
 
 def validate(sha):

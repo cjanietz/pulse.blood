@@ -10,7 +10,7 @@ A change needs fresh evidence before it inherits a tested status.
 | Packages | pulse and pulse_http 1.0.0 at one revision with html_dsl 1.0.0 locked once | Mixed revisions unsupported |
 | Assets | /pulse-v1.js and /pulse-v1.css from the same package, build 1, protocol 1 | Reject digest mismatch. Remount on stale builds |
 | Automation | Chromium 145.0.7632.6 with Playwright 1.58.0 and Firefox 162.0.1 with Playwright 1.66.1 | WebKit and other versions unverified |
-| Accessibility | Keyboard, names, error links, focus and synthetic composition in both engines | Native IME unverified pending release qualification. Screen-reader speech is unverified and outside the 1.0.0 release criteria. |
+| Accessibility | Keyboard, names, error links, focus and synthetic composition in both engines | Native IME and screen-reader speech remain unverified and are outside the 1.0.0 release criteria. |
 | Storage | Optional pulse_sqlite 0.1.0, local schema 2, migration from empty or 1 | Unknown schemas and multi-host operation unsupported |
 
 ## The 1.x contract

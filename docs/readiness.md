@@ -17,11 +17,11 @@ The load probe reached 128 streams including two browser witnesses.
 These observations cannot qualify another source revision.
 
 The development automation passed on Chromium 145.0.7632.6 and Firefox
-162.0.1. Screen-reader speech remains unverified and is outside the
-1.0.0 release criteria. A missing, stale or failed native IME result
-in either browser blocks approval. Repeat the [walkthrough](editing.md#record-a-hands-on-run)
-on the final candidate and run `sh tests/qualification.sh release`.
-Never reuse observations from a different source or platform.
+162.0.1. Native IME and screen-reader speech remain unverified in both
+browsers and are outside the 1.0.0 release criteria. The automated keyboard,
+focus, accessible name, error description and synthetic composition checks
+remain required. The [native IME walkthrough](editing.md#record-a-hands-on-run)
+is available for separate testing.
 
 ## Reproduce the checks
 

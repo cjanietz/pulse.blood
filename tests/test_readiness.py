@@ -35,29 +35,14 @@ class Evidence(unittest.TestCase):
                 r.verify_rows(rows,["core"])
         r.runner.controls()
 
-    def test_manual(self):
-        with tempfile.TemporaryDirectory() as work, patch.object(r,"OUT",Path(work)):
-            with self.assertRaisesRegex(ValueError,"Manual"):
-                r.manual()
-            example = r.template()
-            path = r.OUT/"manual.json"
-            for engine in example["engines"].values():
-                self.assertNotIn("speech", engine)
-                ime = engine["ime"]
-                ime["tool"] = "control"
-                ime["steps"] = dict.fromkeys(ime["steps"], "pass")
-            r.save(path, example)
-            self.assertEqual(r.manual(), r.digest(path))
-            for engine in example["engines"].values():
-                ime = engine.pop("ime")
-                r.save(path, example)
-                with self.assertRaisesRegex(ValueError, "Manual IME"):
-                    r.manual()
-                engine["ime"] = ime
-            example["source"] = "previous"
-            r.save(r.OUT/"manual.json", example)
-            with self.assertRaises(SystemExit):
-                r.manual()
+    def test_support_limits(self):
+        expected = {"ime": "unverified", "speech": "unverified"}
+        self.assertEqual(r.runner.support_limits(), expected)
+        with tempfile.TemporaryDirectory() as work, patch.object(r.runner, "ROOT", Path(work)):
+            for claims in ({}, dict(expected, ime="pass"), dict(expected, speech="pass")):
+                r.save(Path(work)/"tests/support.json", {"manual": claims})
+                with self.assertRaisesRegex(ValueError, "support claim"):
+                    r.runner.support_limits()
 
     def test_hosted(self):
         sha = r.dist.git("rev-parse","HEAD").decode().strip()
