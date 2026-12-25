@@ -45,13 +45,19 @@ def counts():
                 for table in ("receipts", "feed")]
 
 
+def wait_ready(proc, token):
+    marker = Path(token + ".ready")
+    end = time.monotonic() + 5
+    while not marker.exists():
+        assert proc.poll() is None and time.monotonic() < end, token
+        time.sleep(.005)
+    return marker
+
+
 def kill_at(token):
     with start(token) as proc:
         try:
-            end = time.monotonic() + 5
-            while not Path(token + ".ready").exists():
-                assert proc.poll() is None and time.monotonic() < end, token
-                time.sleep(.005)
+            wait_ready(proc, token)
         finally:
             proc.kill()
 
@@ -81,8 +87,14 @@ def exercise():
         db.execute("begin immediate")
         db.execute("update sessions set editable=0 where id='21'")
         p = start("queue", user=21)
-        time.sleep(.015)
-        db.commit()
+        try:
+            marker = wait_ready(p, "queue")
+            db.commit()
+            marker.unlink()
+        except BaseException:
+            p.kill()
+            p.wait()
+            raise
         assert finish(p) == "denied"
         assert not db.execute("select * from receipts where token='queue'").fetchall()
     assert counts() == [4,4]
