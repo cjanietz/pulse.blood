@@ -1,0 +1,45 @@
+# Blood, downloaded tools and build products
+.blood/
+/.tools/
+/build/
+/dist/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dSYM/
+
+# Test output
+/coverage/
+/test-results/
+/playwright-report/
+/blob-report/
+*.log
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local databases and SQLite sidecars
+*.db
+*.sqlite
+*.sqlite3
+*-wal
+*-shm
+*-journal

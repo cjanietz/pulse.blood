@@ -1,0 +1,54 @@
+name: Blood checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: ${{ matrix.suite }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: >-
+          ${{ fromJSON(
+            github.event_name == 'schedule' && '["asan", "ubsan"]' ||
+            github.event_name == 'workflow_dispatch' && '["verify", "asan", "ubsan"]' ||
+            '["verify"]'
+          ) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.20 for Apple silicon
+        env:
+          SHA256: 37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92
+        run: |
+          set -eu
+          test "$(uname -m)" = arm64
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://anoma.ly/release/blood/files/$SHA256/blood-0.0.20-macos-arm64.tar.gz" -o blood.tar.gz
+          echo "$SHA256  blood.tar.gz" | shasum -a 256 -c -
+          mkdir toolchain
+          tar -xzf blood.tar.gz -C toolchain
+          test -f toolchain/std-store/sysroot.k2
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - name: Verify package and consumer
+        if: matrix.suite == 'verify'
+        run: sh tests/verify.sh
+      - name: Run sanitizer
+        if: matrix.suite != 'verify'
+        env:
+          SUITE: ${{ matrix.suite }}
+          BLOOD_NO_VERDICT_CACHE: '1'
+        run: |
+          sh tests/toolchain.sh
+          blood test --"$SUITE"
