@@ -1,3 +1,4 @@
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -23,7 +24,7 @@ class Evidence(unittest.TestCase):
         for name in selected:
             self.assertGreater(r.metadata(name)["executed"], 0)
         self.assertEqual(r.metadata("firefox-protocol")["seeds"], [2,9,14,21,33,54])
-        self.assertIn("fail-fast: false", (r.ROOT/".github/workflows/ci.yml").read_text())
+        self.assertIn("python3 -B tests/readiness.py ci-all", (r.ROOT/".github/workflows/ci.yml").read_text())
 
     def test_rejections(self):
         row = r.result("core",True,100)
@@ -44,6 +45,17 @@ class Evidence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "support claim"):
                     r.runner.support_limits()
 
+    def test_hosted_continues_after_failure(self):
+        env = dict(GITHUB_REPOSITORY=r.REPO, GITHUB_REF="refs/heads/main",
+                   GITHUB_EVENT_NAME="workflow_dispatch")
+        selected = list(r.jobs("workflow_dispatch"))
+        with patch.dict(r.os.environ, env), patch.object(r, "hosted") as run:
+            run.side_effect = [ValueError("private")] + [None]*(len(selected)-1)
+            with self.assertRaisesRegex(ValueError, "failed suites: core"), patch("sys.stdout",new_callable=io.StringIO) as log:
+                r.hosted_all()
+            self.assertNotIn("private",log.getvalue())
+            self.assertEqual([call.args[0] for call in run.call_args_list], selected)
+
     def test_hosted(self):
         sha = r.dist.git("rev-parse","HEAD").decode().strip()
         env = dict(GITHUB_REPOSITORY=r.REPO, GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="schedule",
@@ -59,7 +71,7 @@ class Evidence(unittest.TestCase):
             for job, verdict in [("asan","fail"),("ubsan","pass")]:
                 data = r.read(r.ROOT/"build/ci"/(job+".json"))
                 self.assertEqual(data["suites"][0]["status"],verdict)
-                self.assertEqual(data["artifact"],f"pulse-{job}-11-2")
+                self.assertEqual(data["artifact"],"pulse-checks-11-2")
 
 
 if __name__ == "__main__":

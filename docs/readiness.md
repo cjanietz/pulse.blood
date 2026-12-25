@@ -37,13 +37,14 @@ Check the reports again with `python3 -B tests/readiness.py check "$revision"`.
 Both profiles replace previous results. Copy previous evidence outside
 the checkout before retrying. Automated evidence expires after 24 hours.
 
-The [suite inventory](../tests/suites.json) expands into independent
-jobs. The counts measure required output markers. The underlying runners
+The [suite inventory](../tests/suites.json) selects independent checks
+on one macOS runner. Each suite records a separate result and a failure
+leaves the remaining suites scheduled. The counts measure required output markers. The underlying runners
 check actual executions, including both development and release clients.
-Weekly and dispatched jobs add sanitizers and measurements. Hosted timing
+Weekly and dispatched runs add sanitizers and measurements. Hosted timing
 observations never clear the [reference budgets](performance.md).
 Dispatch adds the full distribution review. Only public main pushes and
-main dispatches probe the public Git origin. Keep the sanitized per-job
+main dispatches probe the public Git origin. Keep the sanitized per-suite
 JSON and run URLs before the 14-day hosted retention period ends.
 Keep raw logs, manual notes and decision records private.
 See [release review](releasing.md) for promotion steps.

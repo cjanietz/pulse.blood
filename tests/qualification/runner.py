@@ -64,8 +64,22 @@ def run_command(argv,markers,engine="chromium",deadline=420):
                  BLOOD_NO_VERDICT_CACHE="1",GIT_ALLOW_PROTOCOL="file"))
         try:
             output = proc.communicate(timeout=deadline)[0].decode(errors="replace")
-            return (proc.returncode==0 and markers and "PULSE_PRIVATE_" not in output
-                    and all(output.count(m)==1 for m in markers))
+            ok = (proc.returncode==0 and markers and "PULSE_PRIVATE_" not in output
+                  and all(output.count(m)==1 for m in markers))
+            if not ok and "GITHUB_ACTIONS" in os.environ and "PULSE_PRIVATE_" not in output:
+                # Report only fixed fixture IDs and repository source locations.
+                for line in output.splitlines():
+                    if re.fullmatch(r"Checking (grants|test|schema|worker|faults|live|reader|cluster|policy|production|pressure)", line):
+                        print(line, flush=True)
+                    fixture = re.fullmatch(r"Fixture (tests/storage/[a-z_]+[.]py) line [0-9]{1,5}",line)
+                    if fixture and (ROOT/fixture[1]).is_file():
+                        print(line, flush=True)
+                    frame = re.match(r'^  File ".*?/(tests/[a-z_]+/[a-z_]+[.]py)", line ([0-9]{1,5}),',line)
+                    if frame and (ROOT/frame[1]).is_file():
+                        print(frame[1], "line", frame[2], flush=True)
+                print("Exit",proc.returncode,"missing or repeated marker indexes",
+                      [i for i,m in enumerate(markers) if output.count(m)!=1],flush=True)
+            return ok
         except subprocess.TimeoutExpired:
             return False
         finally:

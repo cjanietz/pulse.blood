@@ -100,7 +100,7 @@ def job_identity(job, event, sha, run, attempt):
     require(re.fullmatch("[0-9a-f]{40}", sha) and str(run).isdigit() and str(attempt).isdigit()
             and int(run)>0 and int(attempt)>0, "invalid CI identity")
     return dict(schema=PLAN["schema"], job=job, event=event, revision=sha, run=str(run),
-                attempt=str(attempt), artifact=f"pulse-{job}-{run}-{attempt}",
+                attempt=str(attempt), artifact=f"pulse-checks-{run}-{attempt}",
                 profile="hosted-observation" if job=="measurements" else "macos-arm64",
                 manifest=digest(ROOT/"tests/suites.json"))
 
@@ -139,6 +139,22 @@ def hosted(job):
     require("PULSE_PRIVATE_" not in json.dumps(data), "unsafe result")
     save(path, data)
     verify_rows(rows, names)
+
+
+def hosted_all():
+    env = os.environ
+    selected = jobs(env["GITHUB_EVENT_NAME"], env["GITHUB_REPOSITORY"], env["GITHUB_REF"])
+    failed = []
+    for job in selected:
+        print("::group::"+job, flush=True)
+        try:
+            hosted(job)
+        except Exception as error:
+            failed.append(job)
+            print(f"::error::{job} failed ({type(error).__name__})", flush=True)
+        finally:
+            print("::endgroup::", flush=True)
+    require(not failed, "failed suites: "+", ".join(failed))
 
 
 def identity(sha):
@@ -189,6 +205,8 @@ if __name__=="__main__":
     action, *args = sys.argv[1:]
     if action=="matrix":
         print(json.dumps(list(jobs(*args))))
+    elif action=="ci-all":
+        hosted_all()
     elif action=="ci":
         hosted(*args)
     elif action in ("routine","full"):
@@ -197,4 +215,4 @@ if __name__=="__main__":
     elif action=="check":
         validate(*args)
     else:
-        raise SystemExit("Use matrix EVENT REPO REF, ci JOB, routine SHA, full SHA or check SHA")
+        raise SystemExit("Use matrix EVENT REPO REF, ci JOB, ci-all, routine SHA, full SHA or check SHA")

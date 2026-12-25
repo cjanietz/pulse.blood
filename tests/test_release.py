@@ -25,7 +25,7 @@ def simulated(directory, stage, identity, tag):
             jobs = r.jobs(event)
             run = dict(event=event,sha=sha,branch="main",conclusion="success",id=num,attempt=1,
                        url=rel.URL+"/actions/runs/"+str(num),
-                       jobs=dict.fromkeys(["inventory",*jobs],"success"),artifacts={})
+                       jobs={"checks":"success"},artifacts={})
             for job,names in jobs.items():
                 info = r.job_identity(job,event,sha,num,1)
                 path = directory/info["artifact"]/(job+".json")
@@ -66,7 +66,7 @@ class Release(unittest.TestCase):
                            lambda d:d["identity"].update(revision="wrong"),
                            lambda d:d["runs"][0].update(branch="topic"),
                            lambda d:d["runs"][0].update(attempt=2),
-                           lambda d:d["runs"][0]["jobs"].pop("http"),
+                           lambda d:d["runs"][0]["jobs"].pop("checks"),
                            lambda d:d["runs"][0]["artifacts"].pop("http"),
                            lambda d:d["runs"][1].update(conclusion="failure"),
                            lambda d:d["runs"][1].update(sha="wrong")):

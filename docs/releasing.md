@@ -74,9 +74,9 @@ each stage and start over on any new candidate commit.
    Test the HTTP and storage workspaces and guided Archive extension.
    Check the main push and dispatch the full workflow on the same SHA.
    Record main and the two runs with numeric id and attempt, url, event,
-   branch, sha, conclusion, jobs by name including inventory, and artifacts
-   mapping suite names to SHA-256 digests of the downloaded job JSON.
-   Preserve each as `pulse-<suite>-<id>-<attempt>/<suite>.json` under the
+   branch, sha, conclusion, jobs by name including checks, and artifacts
+   mapping suite names to SHA-256 digests of the downloaded suite JSON.
+   Preserve each as `pulse-checks-<id>-<attempt>/<suite>.json` under the
    review directory. Review hosted observations separately. Run
    `python3 -B tests/release.py remote "$revision"` and inspect remote.json.
 4. With release authority, recheck origin, main, tag and release. Publish

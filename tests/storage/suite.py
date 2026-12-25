@@ -52,6 +52,11 @@ def run(argv, required, timeout=240):
         try:
             output = child.communicate(timeout=timeout)[0].decode(errors="replace")
             if child.returncode:
+                if "PULSE_PRIVATE_" not in output:
+                    for line in output.splitlines():
+                        frame = re.match(r'^  File ".*?/(tests/storage/[a-z_]+[.]py)", line ([0-9]{1,5}),',line)
+                        if frame and Path(frame[1]).is_file():
+                            print(f"Fixture {frame[1]} line {frame[2]}", flush=True)
                 missing = [marker for marker in required if marker not in output]
                 phase = missing[0] if missing else "cleanup"
                 raise SystemExit("Fixture failed during " + phase)

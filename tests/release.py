@@ -43,7 +43,7 @@ def hosted(directory, runs, sha):
         jobs = r.jobs(event)
         require(run["sha"]==sha and run["branch"]=="main" and run["conclusion"]=="success"
                 and run["url"]==URL+"/actions/runs/"+str(run["id"])
-                and run["jobs"]==dict.fromkeys(["inventory",*jobs],"success"), "incomplete workflow")
+                and run["jobs"]=={"checks":"success"}, "incomplete workflow")
         require(set(run["artifacts"]) == set(jobs), "missing artifacts")
         for job, names in jobs.items():
             info = r.job_identity(job,event,sha,run["id"],run["attempt"])

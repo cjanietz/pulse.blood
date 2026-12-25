@@ -12,33 +12,9 @@ permissions:
   contents: read
 
 jobs:
-  inventory:
-    runs-on: macos-15
-    outputs:
-      suites: ${{ steps.plan.outputs.suites }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - id: plan
-        run: |
-          jobs=$(python3 -B tests/readiness.py matrix "$GITHUB_EVENT_NAME" "$GITHUB_REPOSITORY" "$GITHUB_REF")
-          echo "suites=$jobs" >> "$GITHUB_OUTPUT"
-
   checks:
-    needs: inventory
-    name: ${{ matrix.suite }}
     runs-on: macos-15
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: ${{ fromJSON(needs.inventory.outputs.suites) }}
-    env:
-      SUITE: ${{ matrix.suite }}
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,24 +39,16 @@ jobs:
       - name: Prepare locked packages
         run: |
           sh tests/toolchain.sh
-          case "$SUITE" in
-            core|docs|distribution|measurements|asan|ubsan) sh tests/prepare.sh ;;
-          esac
-          case "$SUITE" in
-            http|chromium|firefox|production|conformance|docs|measurements|distribution) sh tests/http.sh fetch ;;
-          esac
-          case "$SUITE" in
-            storage|cluster|production|measurements|distribution) sh tests/storage.sh fetch ;;
-          esac
-          case "$SUITE" in
-            http|storage|cluster|production|chromium|firefox|conformance|measurements|distribution) sh tests/browser.sh fetch ;;
-          esac
-      - name: Verify the selected suite
-        run: python3 -B tests/readiness.py ci "$SUITE"
+          sh tests/prepare.sh
+          sh tests/http.sh fetch
+          sh tests/storage.sh fetch
+          sh tests/browser.sh fetch
+      - name: Verify all required suites
+        run: python3 -B tests/readiness.py ci-all
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pulse-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/ci/${{ matrix.suite }}.json
+          name: pulse-checks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/ci/*.json
           if-no-files-found: error
           retention-days: 14
