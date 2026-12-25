@@ -1,0 +1,23 @@
+
+test "SSE revocation cancels the unsent tail" {
+    provide { std.sys.Poll.Test } {
+        let t = rs_net(1,1024)
+        let h = RsHandler { sse_cfg: SseConfig { max_queue_bytes: 512, heartbeat_ms: 0 } }
+        let r = Reactor.open(Config {},RS_LISTENER,8)?
+        rs_turn(mut r,mut t,mut h,[RS_LISTENER],std.sys.ReadySet.of(.Readable),0)?
+        t.peers[0].inbox.push_str("GET /events HTTP/1.1\r\nHost: x\r\n\r\n")
+        rs_turn(mut r,mut t,mut h,[100],std.sys.ReadySet.of(.Readable),1)?
+        let id = h.subs[0]
+        t.peers[0].got.clear()
+        t.peers[0].room = 5
+        assert r.push_sse(mut t,id,"","","private",2) == SsePush.Queued
+        assert r.stream_queued(id) == .Some(10u64)
+        assert r.close_stream(mut t,id)
+        assert !r.close_stream(mut t,id)
+        t.peers[0].room = 1024
+        assert !r.is_stream_alive(id) && r.stream_count() == 0
+        assert r.stream_queued(id) is .None
+        assert rs_text(t.peers[0].got) == "data:"
+        r.close(mut t)
+    }
+}

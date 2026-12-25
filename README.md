@@ -58,3 +58,16 @@ without a listener. Only preparation needs network access.
 
 [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) ·
 [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+
+## Optional persistence
+
+Use the [SQLite workspace and durable examples](docs/persistence.md) to
+try guarded writes, operation receipts and restart recovery on one host.
+The core and the original in-memory examples require no database.
+
+For two processes on one host, see [reconciliation and failover](docs/reconciliation.md).
+
+For the verified deployment boundary and operational checks, start with
+[deployment](docs/deployment.md), [session lifecycle](docs/sessions.md),
+[request security](docs/security.md), [limits](docs/limits.md) and
+[observability](docs/observability.md).

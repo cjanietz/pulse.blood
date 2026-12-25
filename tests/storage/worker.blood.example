@@ -1,0 +1,82 @@
+namespace client
+
+struct Host { jobs: std.sync.Sink<http.OffloadJob<u16>>, replies: http.OffloadQueue<u16> }
+
+impl http.StreamHandler for Host {
+    fn check_head(mut s: Self, head: http.RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool { true }
+    fn handle(mut s: Self, id: http.ConnId, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
+        let post = req.head.method is .Post
+        if post {
+            if move (try s.replies.try_submit(id)) is .Ok(job) {
+                match move s.jobs.try_send(move job) {
+                    .Ok(_) => { return pulse_http.defer_reply(mut tx) }
+                    .Err(e) => match move e { .Full(v) | .Closed(v) => v.cancel() }
+                }
+            }
+        }
+        http.write_response(mut tx, http.Response.text(if post { 503 } else { 200 }, "ready"), date, close, .Full)
+        .Respond
+    }
+    fn on_stream_close(mut s: Self, id: http.ConnId, reason: http.StreamCloseReason) {}
+    fn on_upgrade_detach(mut s: Self, move detached: http.DetachedConn) { let _ = http.DetachedConn.into_raw(move detached) }
+}
+
+fn probe() needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = pulse_sqlite.open("fixture.db")?
+    defer db.close()
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    pulse_sqlite.save(mut db, 1, 7, "accepted")?
+    let _ = db.exec("COMMIT")?
+}
+
+fn writer(jobs: std.sync.Channel<http.OffloadJob<u16>>) needs { std.sys.Fs } {
+    while move (try jobs.recv()) is .Ok(job) {
+        let code: u16 = match (try probe()) {
+            .Ok(_) => 204
+            .Err(.Busy) => 503
+            .Err(_) => 500
+        }
+        let _ = job.complete(code)
+    }
+}
+
+pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.os.Errno, std.Malformed, bsqlite.Error } {
+    let db = pulse_sqlite.open("fixture.db")?
+    if (try pulse_sqlite.migrate(mut db)) is .Err(_) { db.close(); return }
+    db.close()
+    let listener = http.listen_on(0x7f000001, 0)?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let port = std.sys.Net.local_port(listener)?
+    let raw = listener.borrow().raw_fd()
+    let transport = http.SocketTransport { listener: raw }
+    let r = http.Reactor.open(.{}, raw, 32)?
+    defer r.close_sockets(transport)
+    let clock = http.DateCache.new()
+    let jobs = std.sync.Channel.new<http.OffloadJob<u16>>(1)
+    defer jobs.close_drain(|move job: http.OffloadJob<u16>| { job.cancel() })
+    std.sys.Stdio.write_out(std.bytes.of_str("http://127.0.0.1:${port}\n"))?
+    let queue = http.OffloadQueue.with_wake<u16>(.{ max_in_flight: 1 }, http.OffloadWake.from_waker(r.waker()?))
+    let host = Host { jobs: std.sync.Channel.sink<http.OffloadJob<u16>>(jobs), replies: move queue }
+    let pending = pulse_http.Replies.new()
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+        scope {
+            let worker = fork { writer(jobs) }
+            while !r.is_drained() {
+                if (try r.wait(clock.now().ms)) is .Err(_) { break }
+                let now = clock.now()
+                if (try r.dispatch_stream_sockets(transport, mut host, now)) is .Err(_) { break }
+                host.replies.drain_wake()
+                while host.replies.try_recv() is .Some(done) {
+                    pending.send(mut r, transport, done.conn, now, http.Response.text(done.value, ""))
+                }
+                pending.drain(mut r, transport)
+            }
+            jobs.close()
+            std.tasks.Task.join_ok<()>(move worker)
+        }
+    }
+    let Host { jobs: sender, replies } = move host
+    sender.release()
+    replies.release()
+}

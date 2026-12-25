@@ -7,6 +7,7 @@ pub struct Form {
     key: u64
     action: str
     csrf: str
+    operation: str = ""
     choices: Vec<Choice>
     id: Option<u64> = .None
     version: Option<u64> = .None
@@ -56,6 +57,7 @@ pub fn View.form<T: Copy + Eq,M: Copy>(mut v: View<T>, a: Actions<M>, f: Form) {
     v.claim(prefix)
     v.claim("${prefix}-mount")
     v.claim("${prefix}-csrf")
+    if f.operation != "" { v.claim("${prefix}-operation") }
     if f.id is .Some(_) { v.claim("${prefix}-id") }
     if f.version is .Some(_) { v.claim("${prefix}-version") }
     if f.choices.len() == 1 { v.claim("${prefix}-event") }
@@ -77,6 +79,7 @@ pub fn View.form<T: Copy + Eq,M: Copy>(mut v: View<T>, a: Actions<M>, f: Form) {
         doc.form(.{ method: .Some(.Post), action: .Some(f.action.clone()), attrs: attrs.clone() }) { h =>
             hidden(mut h, prefix, "mount", mount)
             hidden(mut h, prefix, "csrf", f.csrf)
+            if f.operation != "" { hidden(mut h, prefix, "operation", f.operation) }
             if f.id is .Some(id) { hidden(mut h, prefix, "id", "${id}") }
             if f.version is .Some(version) { hidden(mut h, prefix, "version", "${version}") }
             if f.choices.len() == 1 { hidden(mut h, prefix, "event", f.choices[0].event) }

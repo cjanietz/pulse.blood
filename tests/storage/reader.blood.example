@@ -1,0 +1,37 @@
+namespace client
+
+test "reconciliation" {
+    let a = pulse.Reader.new(1000,1)
+    let b = pulse.Reader.new(1000,1)
+    let feed = pulse.Feed<u64> { high: 2, floor: 0,
+        changes: [.{ position: 1, publication: .{ tenant: 1, topic: 7,version: 1 } }] }
+    assert !a.resync(feed,{ k => k == 7 })
+    assert b.resync(feed,{ _ => false })
+    a.covered(1,1,2)
+    assert a.wait_ms(1) == 0 && b.position == 0
+    a.covered(2,2,2)
+    for hint in [2u64,1,2] { a.hint(hint) }
+    assert a.wait_ms(2) == 1000 && a.position == 2
+    b.failed(0)
+    b.hint(2)
+    assert b.wait_ms(1) == 124 && b.position == 0
+    for _attempt in 0..10 { b.failed(5000) }
+    assert b.wait_ms(5000) == 4000
+    b.covered(9000,1,2)
+    feed.changes[0].position = 2
+    assert !b.resync(feed,{ _ => true })
+    b.covered(9001,2,2)
+    assert a.position == b.position
+    feed.floor = 4
+    feed.high = 4
+    assert a.resync(feed,{ _ => true })
+    let who = pulse.Scope { session: 11, principal: 11, tenant: 1, route: 7, build: 1 }
+    let old = pulse.Pages.new(2,20,5,11)
+    let fresh = pulse.Pages.new(2,20,5,12)
+    let .Ok(x) = old.mount(1,who,true,0) { _ => } else { assert false; return }
+    let .Ok(y) = fresh.mount(1,who,true,0) { _ => } else { assert false; return }
+    let .Some(link) = old.attach(x,who,0) else { assert false; return }
+    let .Some(current) = fresh.attach(y,who,0) else { assert false; return }
+    assert !fresh.detach(link,1) && fresh.live(y,who,6)
+    assert fresh.detach(current,7)
+}

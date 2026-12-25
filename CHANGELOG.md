@@ -16,3 +16,10 @@
   an owned context. See the [migration examples](docs/topics.md).
 - Added a standalone in-memory board, opt-in GET navigation, keyed form
   feedback, draft recovery and an [Archive extension](docs/editing.md).
+- Added an optional [SQLite adapter](docs/persistence.md) for guarded
+  transactions, operation receipts and a retained change feed.
+- Added process-scoped mounts, independent readers and
+  [same-host failover](docs/reconciliation.md) with draft recovery.
+- Added a [deployment example](docs/deployment.md) with shared sessions,
+  proxy and asset checks, admission budgets, aggregate measurements
+  and controlled shutdown.

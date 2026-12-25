@@ -1,0 +1,52 @@
+namespace pulse
+
+// Per live process. The timer and wake hints are independent of durable coverage.
+pub struct Reader {
+    position: u64 = 0
+    interval: u64 = 1000
+    batch: u64 = 64
+    priv retry: u64 = 0
+    priv due: u64 = 0
+}
+
+pub fn Reader.valid(r: Reader) -> bool {
+    r.interval >= 10 && r.interval <= 60000 && r.batch > 0 && r.batch <= 1024
+}
+
+pub fn Reader.wait_ms(r: Reader, now: u64) -> u64 {
+    if r.due <= now { return 0 }
+    r.due - now
+}
+
+pub fn Reader.hint(mut r: Reader, high: u64) {
+    if high > r.position && r.retry == 0 { r.due = 0 }
+}
+
+pub fn Reader.failed(mut r: Reader, now: u64) {
+    r.retry = if r.retry == 0 { 125 } else if r.retry >= 2000 { 4000 } else { r.retry * 2 }
+    r.due = now + r.retry
+}
+
+// Capture high before loading replacement views. A hole or unknown encoding
+// requires all local interests to be dirtied, including newly installed watches.
+pub fn Reader.resync<T: Copy + Eq>(r: Reader, feed: Feed<T>, known: (T) -> bool) -> bool {
+    if r.position < feed.floor || r.position > feed.high || feed.floor > feed.high ||
+        feed.changes.len() > r.batch { return true }
+    let pos = r.position
+    for c in feed.changes {
+        if c.position <= pos || c.position - pos != 1 || c.position > feed.high || !known(c.publication.topic.clone()) { return true }
+        pos = c.position
+    }
+    pos < feed.high && feed.changes.len() == 0
+}
+
+// Called only after the registry owns the work or after full invalidation.
+pub fn Reader.covered(mut r: Reader, now: u64, through: u64, high: u64) {
+    r.position = through
+    r.retry = 0
+    r.due = if through < high { now } else { now + r.interval }
+}
+
+pub fn Reader.new(interval: u64 = 1000, batch: u64 = 64) -> Reader {
+    Reader { interval,batch }
+}

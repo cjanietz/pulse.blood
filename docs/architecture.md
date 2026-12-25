@@ -27,3 +27,14 @@ callback. Passing a second mutable context through a nested builder
 callback produced a `view_escapes` diagnostic on Blood 0.0.20. Instead,
 the view owns the limited builder and exposes it for the duration of a
 `v.render` call. No callbacks survive rendering.
+
+## Durable services
+
+The core exports the operation, receipt, completion and feed types without
+host capabilities. The [memory example](../examples/service.blood.example)
+and [SQLite example](../examples/durable/store.blood.example) share that
+contract. The optional SQLite package owns storage access. The HTTP host
+passes guarded writes to a bounded worker and consumes completions on
+the reactor. See [persistence](persistence.md) for the transaction boundary,
+[reconciliation](reconciliation.md) for independent readers and
+[deployment](deployment.md) for the tested topology.

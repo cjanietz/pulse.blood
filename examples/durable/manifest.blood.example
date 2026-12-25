@@ -1,0 +1,4 @@
+namespace client
+
+const script_hash: str = "d7d81409f0ee1e39525316485acdfc133f20fd9b458de31b0fd8e8f6e9bf41ce"
+const style_hash: str = "e9939f106cfc66893190b93b4d1325f9dfdc4c843c88101ec59a2ce3f41d48a9"

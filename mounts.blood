@@ -8,12 +8,16 @@ pub struct Scope {
     tenant: u64
     route: u64
     build: u64
+    reader: bool = false
 }
 
 @derive(Copy, Eq)
-pub struct Mount { priv id: u64, priv generation: u64 }
+pub struct Mount { priv id: u64, priv generation: u64, priv owner: u64 = 0 }
 pub fn Mount.id(m: Mount) -> u64 { m.id }
-pub fn Mount.wire(m: Mount) -> str { "${m.id}-${m.generation}" }
+pub fn Mount.wire(m: Mount) -> str {
+    if m.owner == 0 { return "${m.id}-${m.generation}" }
+    "${m.owner}-${m.id}-${m.generation}"
+}
 
 @derive(Copy, Eq)
 pub struct Connection { priv page: Mount, priv serial: u64 }
@@ -52,6 +56,7 @@ pub struct Pages {
     grace: u64
     priv entries: Vec<Entry> = []
     priv generation: u64 = 0
+    priv owner: u64 = 0
 }
 
 pub fn Pages.len(p: Pages) -> u64 { p.entries.len() }
@@ -103,7 +108,7 @@ pub fn Pages.mount(mut p: Pages, id: u64, scope: Scope, allowed: bool, now: u64,
     for e in p.entries { if e.page.id == id { return .Err(.Duplicate) } }
     if p.generation == 18446744073709551615u64 { return .Err(.Exhausted) }
     p.generation += 1
-    let page = Mount { id, generation: p.generation }
+    let page = Mount { id, generation: p.generation, owner: p.owner }
     p.entries.push(Entry { page, scope, since: now })
     .Ok(page)
 }
@@ -139,6 +144,6 @@ pub fn Pages.feedback(p: Pages, page: Mount, scope: Scope, now: u64) -> Option<V
     .Some(p.entries[i].errors.clone())
 }
 
-pub fn Pages.new(capacity: u64, idle: u64, grace: u64) -> Pages {
-    Pages { capacity, idle, grace }
+pub fn Pages.new(capacity: u64, idle: u64, grace: u64, owner: u64 = 0) -> Pages {
+    Pages { capacity, idle, grace, owner }
 }

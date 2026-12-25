@@ -24,9 +24,10 @@ for name, digest in re.findall(r'name: "([^"]+)"\n +url:[^}]*?hash: "blake3:(\w+
         test = 'reactor_stream_tests.blood'
         (dst / test).write_text((src / test).read_text().split('test "SSE disconnect detection')[0])
 PY
+cat tests/http/revocation.blood.example >> "$work/http/reactor_stream_tests.blood"
 cd "$work"
 echo 'Workspace { members: ["http", "schedule", "tls", "tls.io"] }' >workspace.blood
-for name in 'SSE partial writes' 'SSE queue overflow' 'SSE heartbeat uses'; do
+for name in 'SSE partial writes' 'SSE queue overflow' 'SSE heartbeat uses' 'SSE revocation'; do
     result=$(BLOOD_NO_VERDICT_CACHE=1 blood test -k "$name") || { echo "$result"; exit 1; }
     echo "$name $result"
     echo "$result" | grep -q 'picked=1 executed=1 passed=1'

@@ -1,0 +1,106 @@
+namespace client
+
+const file: str = "pulse.db"
+const seat: u64 = 9
+
+fn allowed(who: pulse.Scope) -> bool {
+    (who.tenant == 1 || who.tenant == 2) && who.principal != 0 && who.route >= 7 && who.route <= seat
+}
+
+fn board_of(model: Option<str>) -> Option<Board> {
+    if model is .Some(data) { return .Some(std.json.decode<Board>(data) ?? return .None) }
+    .Some(Board {})
+}
+
+// Tags 7..9 name the boards and seat. Higher keys encode a task ID and board.
+fn topic_key(t: Topic) -> u64 {
+    match t {
+        .Board { id } => id
+        .Task { board, id } => id * 10 + board
+    }
+}
+
+fn topic(k: u64) -> Topic {
+    if k < 10 { return .Board { id: k } }
+    .Task { board: k % 10, id: k / 10 }
+}
+
+fn stage(current: Option<str>, who: pulse.Scope, edit: pulse.Input<Action>) -> Result<pulse_sqlite.Mutation,pulse.StoreError> {
+    let board = board_of(current) ?? return .Err(.Failure)
+    let id = edit.id ?? (if who.route == seat { seat } else { board.next })
+    if who.route == seat {
+        if edit.version != .Some(board.version) { return .Err(.Conflict) }
+        if edit.message == .Reserve {
+            if board.owner != 0 { return .Err(.Conflict) }
+            board.owner = who.principal
+        } else if edit.message == .Release && board.owner == who.principal {
+            board.owner = 0
+        } else { return .Err(.Denied) }
+        board.version += 1
+        return .Ok(.{ model: std.json.encode(board), receipt: .{ record: id,version: board.version,changed: true }, topics: [seat] })
+    }
+    if edit.message == .Reserve || edit.message == .Release { return .Err(.Denied) }
+    match change(board,edit,who) {
+        .Commit { model,topics } => {
+            let keys: Vec<u64> = []
+            for t in topics { keys.push(topic_key(t)) }
+            .Ok(.{ model: std.json.encode(model),receipt: .{ record: id,version: model.version,changed: true },topics: move keys })
+        }
+        .Unchanged => .Ok(.{ model: "",receipt: .{ record: id,version: board.version,changed: false }, topics: [] })
+        .Validation { .. } => .Err(.Invalid)
+        .Conflict { .. } => .Err(.Conflict)
+        _ => .Err(.Denied)
+    }
+}
+
+struct Pending {
+    who: pulse.Scope
+    mount: pulse.Mount
+    editor: pulse.Editor
+    request: str
+    attachment: u64
+    input: pulse.Input<Action>
+    write: pulse_sqlite.Write
+}
+
+struct Finished { cmd: Pending, outcome: pulse.Completion<u64> }
+linear struct Job { task: http.OffloadJob<Finished>, cmd: Pending }
+
+fn execute(c: Pending) -> pulse.Completion<u64> needs { std.sys.Fs, std.sys.Clock } {
+    let db = try { pulse_sqlite.open(file)? } catch { _ => { return .{ result: .Err(.Failure) } } }
+    defer db.close()
+    pulse_sqlite.commit(mut db, c.write) { model => stage(model,c.who,c.input) }
+}
+
+fn writer(jobs: std.sync.Channel<Job>) needs { std.sys.Fs, std.sys.Clock } {
+    while move (try jobs.recv()) is .Ok(job) {
+        let Job { task,cmd } = move job
+        let result = execute(cmd)
+        let _ = task.complete(Finished { cmd: move cmd, outcome: move result })
+    }
+}
+
+struct Issuer { secret: str, now: i64, turn: u64 }
+
+fn Issuer.token(s: Issuer, ctx: pulse_http.Context, family: u64, record: u64) -> str {
+    http_key(s.secret,ctx.scope,family,record,"${ctx.mount}-${s.turn}",s.now+900000)
+}
+
+fn http_key(key: str, who: pulse.Scope, family: u64, record: u64, nonce: str, expiry: i64) -> str {
+    pulse_http.issue(std.bytes.of_str(key),who,family,record,nonce,expiry)
+}
+
+struct Account { who: pulse.Scope, editable: bool }
+
+fn accounts(mut db: bsqlite.Database, now: i64) -> Vec<Account> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let result: Vec<Account> = []
+    let rows = db.query_params("SELECT id,principal,tenant,editable FROM sessions WHERE idle>? AND deadline>? LIMIT 129",[.Int(now),.Int(now)])?
+    if rows.rows.len() > 128 { fail .Usage }
+    for row in rows.rows {
+        let sid = std.num.parse_u64(row.vals[0].as_str() ?? fail .Corrupt) ?? fail .Corrupt
+        let uid = std.num.parse_u64(row.vals[1].as_str() ?? fail .Corrupt) ?? fail .Corrupt
+        let tenant = std.num.parse_u64(row.vals[2].as_str() ?? fail .Corrupt) ?? fail .Corrupt
+        result.push(.{ who: .{ session: sid, principal: uid,tenant,route: 7,build: 1,reader: !(row.vals[3] is .Int(1)) }, editable: row.vals[3] is .Int(1) })
+    }
+    move result
+}

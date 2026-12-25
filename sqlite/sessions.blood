@@ -1,0 +1,32 @@
+namespace pulse_sqlite
+
+// Caller authenticates the principal and supplies trusted UTC milliseconds.
+// Each conditional update is one SQLite write, ordered against BEGIN IMMEDIATE.
+pub fn renew(mut db: bsqlite.Database, who: pulse.Scope, now: i64, until: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if until <= now { return false }
+    let n = db.exec_params("UPDATE sessions SET idle=min(deadline,max(idle,?)) WHERE id=? AND principal=? AND tenant=? AND idle>? AND deadline>?",
+        [.Int(until),num(who.session),num(who.principal),num(who.tenant),.Int(now),.Int(now)])?
+    n == 1
+}
+
+// Supply a fresh, never reused ID after reauthentication. Keep both deadlines.
+pub fn rotate(mut db: bsqlite.Database, who: pulse.Scope, now: i64, fresh: u64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if fresh == 0 || fresh == who.session { return false }
+    let n = db.exec_params("UPDATE sessions SET id=? WHERE id=? AND principal=? AND tenant=? AND idle>? AND deadline>?",
+        [num(fresh),num(who.session),num(who.principal),num(who.tenant),.Int(now),.Int(now)])?
+    n == 1
+}
+
+pub fn logout(mut db: bsqlite.Database, who: pulse.Scope) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.exec_params("DELETE FROM sessions WHERE id=? AND principal=? AND tenant=?",
+        [num(who.session),num(who.principal),num(who.tenant)])? == 1
+}
+
+// Administrative operations require authorization outside this adapter.
+pub fn revoke(mut db: bsqlite.Database, tenant: u64, principal: u64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.exec_params("DELETE FROM sessions WHERE tenant=? AND principal=?",[num(tenant),num(principal)])?
+}
+
+pub fn role(mut db: bsqlite.Database, tenant: u64, principal: u64, edit: bool) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.exec_params("UPDATE sessions SET editable=? WHERE tenant=? AND principal=?",[.Int(if edit { 1 } else { 0 }),num(tenant),num(principal)])?
+}

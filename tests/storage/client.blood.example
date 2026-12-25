@@ -1,0 +1,85 @@
+namespace client
+
+test "storage" {
+    provide { std.sys.Host } {
+        for _attempt in 0..2 {
+            let db = pulse_sqlite.open("fixture.db")?
+            defer db.close()
+            pulse_sqlite.verify(mut db)?
+            pulse_sqlite.migrate(mut db)?
+            if _attempt == 0 { pulse_sqlite.save(mut db, 1, 7, "[]")? }
+            let model = pulse_sqlite.load(mut db, 1, 7)?
+            assert model is .Some(m) && m == "[]"
+            assert pulse_sqlite.load(mut db, 2, 7)? is .None
+            let _ = db.exec("PRAGMA synchronous=NORMAL")?
+            assert (try pulse_sqlite.verify(mut db)) is .Err(.Usage)
+        }
+    }
+}
+
+fn run_trace(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let _ = db.exec("INSERT INTO sessions VALUES('1','1','1',1,9000000000000,9000000000000),('2','2','1',0,9000000000000,9000000000000)")?
+    let who = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
+    let w = pulse_sqlite.Write { who, token: "op", expires: 9000000000000, inputs: "create task" }
+    let r = pulse_sqlite.commit(mut db,w) { current =>
+        assert current is .None
+        .Ok(.{ receipt: .{ record: 1, version: 1, changed: true }, model: "Tea", topics: [7,7,9] })
+    }
+    assert r.outcome().status == .Committed
+    let dup = pulse_sqlite.commit(mut db,w) { _ => .Err(.Conflict) }
+    assert dup.duplicate && dup.outcome().status == .Unchanged
+    assert pulse_sqlite.lookup(mut db,w)? is .Some(found) && found.duplicate
+    w.inputs = "other"
+    assert pulse_sqlite.commit(mut db,w,{ _ => .Err(.Conflict) }).outcome().status == .Denied
+    w.token = "second"
+    let rejected = pulse_sqlite.commit(mut db,w) { _ =>
+        .Ok(.{ receipt: .{ record: 1, version: 2, changed: true }, model: "Oops", topics: [7,0] })
+    }
+    assert rejected.outcome().status == .Failure
+    assert pulse_sqlite.load(mut db,1,7)? is .Some(m) && m == "Tea"
+    assert pulse_sqlite.lookup(mut db,w)? is .None
+    let f = pulse_sqlite.read_feed(mut db,0,1)?
+    assert f.changes.len() == 1 && f.high == 2 && f.floor == 0
+    pulse_sqlite.prune(mut db,2)?
+    let g = pulse_sqlite.read_feed(mut db,0,10)?
+    let fresh = pulse_sqlite.commit(mut db,w) { _ =>
+        .Ok(.{ receipt: .{ record: 1,version: 2,changed: true }, model: "next", topics: [7] })
+    }
+    let index = pulse.registry<u64>()
+    index.committed(who,fresh.outcome())
+    index.committed(who,dup.outcome())
+    index.committed(who,rejected.outcome())
+    assert index.sequence() == 1
+    let h = pulse_sqlite.read_feed(mut db,2,10)?
+    assert h.high == 3 && h.changes[0].position == 3 && h.changes[0].publication.topic == 7
+    let _ = db.exec("UPDATE sessions SET editable=0 WHERE id='1'")?
+    assert pulse_sqlite.lookup(mut db,w)? is .Some(revoked) && revoked.result is .Err(.Denied)
+    let _ = db.exec("UPDATE sessions SET editable=1 WHERE id='1'")?
+    w.expires = 1
+    assert !pulse_sqlite.expired(w,0) && pulse_sqlite.expired(w,1)
+    let _ = db.exec("UPDATE receipts SET expires=1")?
+    pulse_sqlite.prune(mut db,2)?
+    assert pulse_sqlite.lookup(mut db,w)? is .Some(old) && old.result is .Err(.Expired)
+    assert g.floor == 2 && g.high == 2 && g.changes.len() == 0
+}
+
+test "transactions" {
+    provide { std.sys.Host } {
+        let db = pulse_sqlite.open("trace.db")?
+        defer db.close()
+        pulse_sqlite.migrate(mut db)?
+        run_trace(mut db)?
+    }
+}
+
+test "operation guards" {
+    let who = pulse.Scope { session: 11, principal: 11, tenant: 1, route: 7, build: 1 }
+    let key = std.bytes.of_str("fixture-secret")
+    let token = pulse_http.issue(key,who,4,0,"n",300)
+    assert pulse_http.deadline(key,who,4,0,token) == .Some(300)
+    assert pulse_http.deadline(key,who,2,0,token) is .None
+    assert pulse_http.deadline(key,who,4,1,token) is .None
+    assert pulse_http.deadline(std.bytes.of_str("rotated"),who,4,0,token) is .None
+    who.principal = 21
+    assert pulse_http.deadline(key,who,4,0,token) is .None
+}

@@ -1,0 +1,401 @@
+namespace client
+
+struct Server {
+    routes: Vec<pulse_http.Route>
+    hub: pulse_http.Hub<Topic>
+    policy: pulse_http.Policy
+    signer: Issuer
+    users: Vec<Account> = []
+    models: Vec<Board> = []
+    now: u64 = 0
+    script: str
+    style: str
+    pending: Option<Pending> = .None
+    reader: pulse.Reader
+    active: bool = true
+    draining: bool = false
+    proxy: str
+    limits: pulse_http.Limits
+    traffic: pulse_http.Traffic = .{}
+    metrics: pulse_http.Metrics = .{}
+    checking: Option<pulse.Scope> = .None
+    candidates: Vec<Candidate> = []
+    revoked: Vec<str> = []
+}
+
+struct Host { app: Server, jobs: std.sync.Sink<Job>, replies: http.OffloadQueue<Finished> }
+
+fn slot(who: pulse.Scope) -> u64 { (who.tenant-1)*3 + who.route-7 }
+
+fn access(users: Vec<Account>, who: pulse.Scope) -> bool {
+    if !allowed(who) { return false }
+    for a in users {
+        if who.session == a.who.session && who.tenant == a.who.tenant && who.principal == a.who.principal {
+            return a.editable == writable(who)
+        }
+    }
+    false
+}
+
+fn document(mut s: Server, i: u64, code: u16) -> http.Response {
+    let who = s.hub.slots[i].scope
+    let model = s.models[slot(who)].clone()
+    let signer = s.signer.clone()
+    let _doc = s.hub.draw(i,s.now,{ b, move ctx => view(mut b,ctx,model,signer) }) ?? {
+        s.hub.discard(i)
+        return pulse_http.failure()
+    }
+    let proof = http.Cookie.sign(std.bytes.of_str(signer.secret),"editor-${who.session}-${who.principal}-${who.tenant}-${who.route}-${who.reader}")
+    s.checking = .Some(who)
+    let html = s.hub.document(i,s.now,"Pulse",proof.split(".")[1]) ?? return pulse_http.failure()
+    pulse_http.response(code,move html)
+}
+
+fn redirect(dest: str) -> http.Response {
+    http.Response.text(303,"").with_header("Location",dest.clone())
+}
+
+fn reject(code: u16) -> http.Response {
+    if code == 429 || code == 503 { return http.Response.text(code,"Unavailable").with_header("Retry-After","1") }
+    http.Response.text(code,"Unavailable")
+}
+
+fn route(mut s: Server, id: http.ConnId, mut streaming: bool, req: http.WireRequest, rx: [u8]) -> http.Response {
+    let path = http.path(rx,req.head)
+    if s.policy.production {
+        let proxy = pulse_http.header(rx,req.head,"Pulse-Proxy") ?? return reject(403)
+        if proxy != s.proxy { return reject(403) }
+    }
+    if s.draining { return reject(503) }
+    if path == "/ready" && s.active { return http.Response.text(200,"ready") }
+    let query = http.query_text(rx,req.head)
+    let .Ok(t) = pulse_http.resolve(s.routes,path,"") else { return reject(404) }
+    if t.endpoint is .Action {
+        if !(req.head.method is .Post) { return reject(405) }
+    } else if !(req.head.method is .Get) { return reject(405) }
+    if t.endpoint is .Asset {
+        if t.name == "script" { return http.Response.text(200,s.script.clone()).with_content_type("application/javascript") }
+        return http.Response.text(200,s.style.clone()).with_content_type("text/css")
+    }
+    if !s.active { return reject(503) }
+    let key = std.bytes.of_str(s.signer.secret)
+    if t.name == "demo" {
+        if !s.policy.guest || !(t.endpoint is .Page) { return reject(403) }
+        let sid = t.resource
+        let valid = for a in s.users { if a.who.session == sid { break true } } else { false }
+        if !valid { return reject(403) }
+        let value = s.policy.cookie(http.Cookie.sign(key,"sid-${sid}")) ?? return reject(403)
+        return redirect("/boards/7").with_header("Set-Cookie",value)
+    }
+    let cookies = pulse_http.header(rx,req.head,"Cookie") ?? return reject(403)
+    let raw = http.Cookie.get(cookies,"pulse") ?? return reject(403)
+    let sid = http.Cookie.verify(key,raw) ?? return reject(403)
+    let who = for a in s.users { if sid == "sid-${a.who.session}" { break a.who } } else { return reject(403) }
+    if t.name == "seats" && t.resource == 7 { who.route = seat }
+    else if t.name == "boards" && (t.resource == 7 || t.resource == 8) { who.route = t.resource }
+    else { return reject(404) }
+    if !access(s.users,who) { return reject(403) }
+    let base = if who.route == seat { "/seats/7" } else { "/boards/${who.route}" }
+    if t.endpoint is .Status || t.endpoint is .Events {
+        if !query.starts_with("mount=") { return reject(400) }
+        for old in s.revoked { if query == "mount=${old}" { return reject(403) } }
+        let i = match s.hub.lookup(query[6..query.len].clone(),who,s.now) {
+            .Ok(pos) => pos
+            .Err(code) => { return reject(code) }
+        }
+        if t.endpoint is .Status { return http.Response.text(200,"resume") }
+        let additional = if s.hub.slots[i].stream is .Some(_) { 0u64 } else { 1u64 }
+        let code = admit(mut s,who,.{ streams: additional,reconnects: 1 })
+        if code != 200 { return reject(code) }
+        s.metrics.record(.Retry)
+        if !s.hub.join(i,id,s.now) { return reject(503) }
+        streaming = true
+        return http.Response.text(200,"")
+    }
+    if t.endpoint is .Page {
+        let q = parse(query) ?? return reject(400)
+        let list = project(s.models[slot(who)],q)
+        let dest = url(base,q,list.page,q.edit)
+        if dest != (if query == "" { path.clone() } else { "${path}?${query}" }) { return redirect(dest) }
+        let keys: Vec<u64> = if who.route == seat { [1] } else { [1,2,3,4,5,6] }
+        s.hub.expire(s.now)
+        let code = admit(mut s,who,.{ mounts: 1 })
+        if code != 200 { return reject(code) }
+        let i = s.hub.open(who,s.now,base,pulse_http.csrf(key,who),keys,query) ?? return reject(503)
+        return document(mut s,i,200)
+    }
+    if query != "" || !writable(who) { return reject(403) }
+    let cmd = match s.hub.command(s.policy,key,who,s.now,req,rx) {
+        .Err(code) => { return reject(code) }
+        .Ok(c) => c.clone()
+    }
+    let .Ok(request) = s.hub.request_id(cmd.index,req.head,rx) else { return reject(409) }
+    let pos = for i in 0..cmd.fields.len() { if cmd.fields[i].name == "operation" { break i } } else { return reject(400) }
+    let field = cmd.fields.remove(pos) ?? return reject(400)
+    let .Ok(bindings) = actions() else { return reject(500) }
+    let .Ok(input) = bindings.decode(cmd.fields) else { return reject(400) }
+    let page = s.hub.slots[cmd.index]
+    let q = parse(page.query) ?? return reject(400)
+    let record = input.id ?? 0
+    if input.message == .Rename && q.edit != record { return reject(403) }
+    let family = if who.route == seat { 1u64 } else if input.message == .Create { 4u64 } else if input.message == .Rename { 5u64 } else { 2u64 }
+    let deadline = pulse_http.deadline(key,who,family,record,field.value) ?? return reject(403)
+    let feedback = if family == 2 { 6u64 } else { family }
+    let editor = pulse.Editor { root: feedback, form: if family == 5 { record } else { 1 }, record: if family == 5 { record } else { 0 } }
+    let event = for pair in cmd.fields { if pair.name == "event" { break pair.value.clone() } } else { return reject(400) }
+    let title = if input.fields.len() == 0 { "" } else { input.fields[0].value.clone() }
+    let version = input.version ?? 0
+    let attachment = if page.stream is .Some(link) { link.socket.raw() } else { 0 }
+    let write = pulse_sqlite.Write { who,token: field.value.clone(),expires: deadline, inputs: "${event}/${record}/${version}/${title}" }
+    let code = admit(mut s,who,.{ commands: 1,pending: 1 })
+    if code != 200 { return reject(code) }
+    s.pending = .Some(Pending { who,mount: page.mount,editor,request: request.clone(),attachment,input: input.clone(),write: move write })
+    http.Response.text(204,"")
+}
+
+fn settle(mut s: Server, f: Finished) -> http.Response {
+    let c = f.cmd
+    s.traffic.release(c.who)
+    if f.outcome.result is .Err(.Busy) { s.metrics.record(.Busy) }
+    if f.outcome.outcome().status == .Committed { s.metrics.record(.Committed) }
+    if !s.active || !access(s.users,c.who) { return reject(403) }
+    let i = s.hub.position(c.mount) ?? return reject(409)
+    let p = s.hub.slots[i]
+    if c.request != "" {
+        if !(p.stream is .Some(link) && link.socket.raw() == c.attachment) { return reject(409) }
+    }
+    let base = p.path.clone()
+    let q = parse(p.query) ?? return reject(500)
+    let title = if c.input.fields.len() == 0 { "" } else { c.input.fields[0].value.clone() }
+    let reason = if f.outcome.result is .Err(.Conflict) { "Conflict" } else { "Check title or board capacity." }
+    let result = s.hub.pages.settle(c.mount,c.who,s.now,c.editor,c.request,c.input.version,title,reason,f.outcome)
+    // The durable feed is the sole source of shared changes, including late commits.
+    let outcome = pulse.Outcome<Topic> { status: result.status }
+    let root = c.editor.root
+    if result.status == .Committed || result.status == .Unchanged { s.hub.private_refresh(i,root) }
+    if s.hub.complete(i,outcome,c.request,base,s.routes,.Some(root)) is .Some(reply) { return reply.clone() }
+    if result.status == .Committed || result.status == .Unchanged {
+        let list = project(s.models[slot(c.who)],q)
+        return redirect(url(base,q,list.page,q.edit))
+    }
+    let routes = s.routes.clone()
+    pulse_http.native(result.status,base,routes) { code => document(mut s,i,code) }
+}
+
+impl http.StreamHandler for Host {
+    fn check_head(mut s: Self, head: http.RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool { true }
+    fn handle(mut s: Self, id: http.ConnId, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
+        let close_flag = false
+        let reply = route(mut s.app,id,mut close_flag,req,rx)
+        if close_flag {
+            pulse_http.private_stream(mut tx,date)
+            return .StartSse { config: pulse_http.stream_config() }
+        }
+        if s.app.checking is .Some(who) {
+            s.app.candidates.push(Candidate { id,who,reply: move reply })
+            s.app.checking = .None
+            return pulse_http.defer_reply(mut tx)
+        }
+        if s.app.pending is .Some(cmd) {
+            let payer = cmd.who
+            let item = cmd.clone()
+            s.app.pending = .None
+            if move (try s.replies.try_submit(id)) is .Ok(task) {
+                match move s.jobs.try_send(Job { task: move task, cmd: move item }) {
+                    .Ok(_) => { return pulse_http.defer_reply(mut tx) }
+                    .Err(e) => match move e { .Full(v) | .Closed(v) => cancel(move v) }
+                }
+            }
+            s.app.traffic.release(payer)
+            reply = reject(503)
+        }
+        http.write_response(mut tx,pulse_http.protect(move reply),date,close,.Full)
+        .Respond
+    }
+    fn on_stream_close(mut s: Self, id: http.ConnId, reason: http.StreamCloseReason) {
+        if reason is .WriteTimeout || reason is .Overflow { s.app.metrics.record(.Slow) }
+        s.app.metrics.record(.Closed)
+        s.app.hub.closed(id,s.app.now)
+    }
+    fn on_upgrade_detach(mut s: Self, move detached: http.DetachedConn) { let _ = http.DetachedConn.into_raw(move detached) }
+}
+
+fn cancel(move job: Job) {
+    let Job { task,.. } = move job
+    task.cancel()
+}
+
+fn refresh(mut s: Server, mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let poll = s.reader.wait_ms(s.now) == 0
+    let feed = pulse.Feed<u64> { high: s.reader.position,floor: 0 }
+    if poll {
+        match (try pulse_sqlite.read_feed(mut db,s.reader.position,s.reader.batch)) {
+            .Ok(batch) => { feed = batch.clone() }
+            .Err(_) => { s.reader.failed(s.now); poll = false }
+        }
+    }
+    let gap = s.reader.resync(feed,{ k => k == 9 || k % 10 == 7 || k % 10 == 8 })
+    let _ = db.exec("BEGIN")?
+    errdefer { let _rollback = try db.exec("ROLLBACK") }
+    let users = accounts(mut db,s.signer.now)?
+    let boards: Vec<Board> = []
+    for tenant in 1..3 {
+        for resource in 7..10 {
+            let item = pulse_sqlite.load(mut db,tenant,resource)?
+            boards.push(board_of(item) ?? fail .Corrupt)
+        }
+    }
+    let _ = db.exec("COMMIT")?
+    s.users = move users
+    s.models = move boards
+    let through = s.reader.position
+    if gap {
+        s.metrics.record(.Resync)
+        s.hub.resync()
+        through = feed.high
+    } else {
+        for change in feed.changes {
+            let key = change.publication
+            if s.hub.index.busy() { s.metrics.record(.Coalesced) }
+            s.hub.index.publish(.{ tenant: key.tenant,topic: topic(key.topic),version: key.version })
+            through = change.position
+        }
+    }
+    if poll { s.metrics.lag = feed.high-through; s.reader.covered(s.now,through,feed.high) }
+    let i = s.hub.slots.len()
+    while i > 0 {
+        i -= 1
+        if !access(s.users,s.hub.slots[i].scope) {
+            if s.revoked.len() >= 128 { let _old = try s.revoked.remove(0) }
+            s.revoked.push(s.hub.slots[i].mount.wire())
+            s.metrics.record(.Denied)
+            s.hub.discard(i)
+        }
+    }
+}
+
+fn update_cache(mut s: Server,mut db: bsqlite.Database) needs { std.sys.Fs,std.sys.Clock } {
+    s.signer.now = std.sys.Clock.wall().ns / 1000000
+    s.signer.turn += 1
+    if !s.active && s.reader.wait_ms(s.now) > 0 { return }
+    s.active = (try refresh(mut s,mut db)) is .Ok(_)
+    if !s.active {
+        s.reader.failed(s.now)
+        s.users = []
+        while s.hub.slots.len() > 0 { s.hub.discard(0) }
+    }
+}
+
+pub fn main() needs { std.sys.Env,std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Stdio,std.sys.Random,std.sys.Fs }
+    fails { std.sys.IoError,std.os.Errno,std.Malformed,bsqlite.Error } {
+    let secret = std.sys.Env.var("PULSE_KEY") ?? ""
+    let mode = std.sys.Env.var("PULSE_MODE") ?? "production"
+    let proxy = std.sys.Env.var("PULSE_PROXY") ?? ""
+    let origin_config = std.sys.Env.var("PULSE_ORIGIN") ?? ""
+    let production = mode == "production"
+    let policy = pulse_http.Policy { origin: origin_config.clone(),production,guest: !production }
+    let limits = pulse_http.Limits {}
+    if secret.len < 32 || !(production || mode == "demo") ||
+        (production && (proxy.len < 32 || proxy == secret || !policy.valid())) ||
+        (!production && (proxy != "" || (origin_config != "" && !policy.valid()))) || !limits.valid() {
+        std.sys.Stdio.write_out(std.bytes.of_str("Invalid Pulse configuration\n"))?
+        return
+    }
+    let script = std.sys.Fs.read_text("pulse.js")?
+    let style = std.sys.Fs.read_text("pulse.css")?
+    if std.enc.hex_32(std.crypto.sha256(script)) != script_hash {
+        std.sys.Stdio.write_out(std.bytes.of_str("Asset mismatch pulse.js\n"))?
+        return
+    }
+    if std.enc.hex_32(std.crypto.sha256(style)) != style_hash {
+        std.sys.Stdio.write_out(std.bytes.of_str("Asset mismatch pulse.css\n"))?
+        return
+    }
+    let reporting = (std.sys.Env.var("PULSE_REPORT") ?? "") == "1"
+    let reader = pulse.Reader.new(std.num.parse_u64(std.sys.Env.var("PULSE_POLL_MS") ?? "1000") ?? return)
+    if !reader.valid() { return }
+    let random = std.sys.Random.bytes(8)?
+    let owner = 0u64
+    for byte in random { owner = (owner << 8) | byte.to_u64() }
+    if owner == 0 { return }
+    let db = pulse_sqlite.open(file)?
+    defer db.close()
+    pulse_sqlite.migrate(mut db)?
+    let listener = http.listen_on(0x7f000001,0)?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener,true)?
+    let port = std.sys.Net.local_port(listener)?
+    let origin = "http://127.0.0.1:${port}"
+    if !production && origin_config == "" { policy.origin = origin.clone() }
+    let app = Server {
+        reader: move reader,
+        routes: [.{ name: "boards", prefix: "/boards" },.{ name: "seats", prefix: "/seats" },.{ name: "demo", prefix: "/demo" },
+            .{ name: "script",prefix: "/pulse-v1.js",asset: true },.{ name: "style",prefix: "/pulse-v1.css",asset: true }],
+        policy: move policy,proxy: move proxy,limits: move limits,
+        hub: pulse_http.typed_hub<Topic>(pulse.Pages.new(128,300000,30000,owner)),
+        signer: .{ secret: secret.clone(),now: 0,turn: 0 },
+        script: move script,style: move style
+    }
+    if !app.policy.valid() { return }
+    let raw = listener.borrow().raw_fd()
+    let transport = http.SocketTransport { listener: raw }
+    let r = http.Reactor.open(.{},raw,128)?
+    defer r.close_sockets(transport)
+    let clock = http.DateCache.new()
+    let jobs = std.sync.Channel.new<Job>(16)
+    defer jobs.close_drain(|move job: Job| { cancel(move job) })
+    std.sys.Stdio.write_out(std.bytes.of_str("${origin}/ready\n"))?
+    let queue = http.OffloadQueue.with_wake<Finished>(.{ max_in_flight: 16 }, http.OffloadWake.from_waker(r.waker()?))
+    let host = Host { app: move app, jobs: std.sync.Channel.sink<Job>(jobs),replies: move queue }
+    let pending = pulse_http.Replies.new()
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+        scope {
+            let worker = fork { writer(jobs) }
+            while !r.is_drained() {
+                let start = clock.now().ms
+                let wait = host.app.reader.wait_ms(start)
+                if (try r.wait_until(start,.Some(if host.app.hub.index.busy() { 0 } else if wait > 1000 { 1000 } else { wait }))) is .Err(_) { break }
+                let now = clock.now()
+                host.app.now = now.ms
+                let flag: Option<str> = try std.sys.Fs.read_text("${port}.drain")
+                if flag is .Some(_) { host.app.draining = true }
+                host.replies.drain_wake()
+                update_cache(mut host.app,mut db)
+                host.app.hub.reap(mut r,transport)
+                let users = host.app.users.clone()
+                pending.revalidate(mut r,transport,{ who => access(users,who) })
+                if (try r.dispatch_stream_sockets(transport,mut host,now)) is .Err(_) { break }
+                while host.app.candidates.len() > 0 {
+                    let c = host.app.candidates.remove(0) ?? break
+                    send(mut pending,mut db,mut r,transport,now,move c)
+                }
+                while host.replies.try_recv() is .Some(done) {
+                    host.app.reader.hint(18446744073709551615)
+                    update_cache(mut host.app,mut db)
+                    let reply = settle(mut host.app,done.value)
+                    host.app.checking = .None
+                    send(mut pending,mut db,mut r,transport,now,Candidate { id: done.conn,who: done.value.cmd.who,reply: move reply })
+                }
+                pending.drain(mut r,transport)
+                flush(mut host.app,mut r,transport,mut db)
+                if host.app.draining && host.app.traffic.pending.len() == 0 {
+                    while host.app.hub.slots.len() > 0 { host.app.hub.discard(0) }
+                    host.app.hub.reap(mut r,transport)
+                let users = host.app.users.clone()
+                pending.revalidate(mut r,transport,{ who => access(users,who) })
+                    r.begin_drain_sockets(transport,now.ms,1000)
+                }
+                observe(mut host.app,r)
+                if reporting {
+                    let line = report(host.app.metrics,host.app.draining)
+                    let _out = try std.sys.Fs.write("${port}.metrics",std.bytes.of_str(line))
+                }
+            }
+            jobs.close()
+            std.tasks.Task.join_ok<()>(move worker)
+        }
+    }
+    let Host { jobs: sender, replies,.. } = move host
+    sender.release()
+    replies.release()
+}

@@ -1,0 +1,33 @@
+namespace pulse_sqlite
+
+fn point(v: bsqlite.OwnedVal) -> u64 fails { bsqlite.Error } {
+    let .Int(n) = v else { fail .Corrupt }
+    if n < 0 { fail .Corrupt }
+    n.to_u64()
+}
+
+pub fn read_feed(mut db: bsqlite.Database, after: u64, limit: u64) -> pulse.Feed<u64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if limit == 0 || limit > 1024 || after > 9223372036854775807 { fail .Usage }
+    let _ = db.exec("BEGIN")?
+    errdefer { let _rollback = try db.exec("ROLLBACK") }
+    let bounds = db.query("SELECT floor,high FROM bounds")?
+    if bounds.rows.len() != 1 { fail .Corrupt }
+    let out = pulse.Feed<u64> { floor: point(bounds.rows[0].vals[0])?, high: point(bounds.rows[0].vals[1])? }
+    let rows = db.query_params("SELECT pos,tenant,topic,version FROM feed WHERE pos>? ORDER BY pos LIMIT ?",[.Int(after.to_i64()),.Int(limit.to_i64())])?
+    for row in rows.rows {
+        let topic = unsigned(row.vals[2])?
+        out.changes.push(.{ position: point(row.vals[0])?, publication: .{ tenant: unsigned(row.vals[1])?, topic: topic.clone(), version: unsigned(row.vals[3])? } })
+    }
+    let _ = db.exec("COMMIT")?
+    move out
+}
+
+pub fn prune(mut db: bsqlite.Database, through: u64) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    if through > 9223372036854775807 { fail .Usage }
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _rollback = try db.exec("ROLLBACK") }
+    let _ = db.exec_params("UPDATE bounds SET floor=? WHERE floor<? AND high>=?",[.Int(through.to_i64()),.Int(through.to_i64()),.Int(through.to_i64())])?
+    let _ = db.exec("DELETE FROM feed WHERE pos <= (SELECT floor FROM bounds)")?
+    let _ = db.exec_params("DELETE FROM receipts WHERE expires<=?",[.Int(std.sys.Clock.wall().ns / 1000000 - 60000)])?
+    let _ = db.exec("COMMIT")?
+}

@@ -1,0 +1,82 @@
+namespace client
+
+test "sessions" {
+    provide { std.sys.Host } {
+        let db = pulse_sqlite.open("sessions.db")?
+        defer db.close()
+        pulse_sqlite.migrate(mut db)?
+        let who = pulse.Scope { session: 11,principal: 11,tenant: 1,route: 7,build: 1 }
+        let _ = db.exec("INSERT INTO sessions VALUES('11','11','1',1,20,30)")?
+        for now in 19..22 {
+            assert pulse_sqlite.permits(mut db,who,now.to_i64(),false)? == (now < 20)
+        }
+        assert !pulse_sqlite.renew(mut db,who,20,40)?
+        assert pulse_sqlite.renew(mut db,who,19,40)?
+        assert pulse_sqlite.rotate(mut db,who,29,111)?
+        assert !pulse_sqlite.permits(mut db,who,29,true)?
+        let key = std.bytes.of_str("authority")
+        let old = pulse_http.csrf(key,who)
+        who.session = 111
+        let policy = pulse_http.Policy { origin: "https://app.test" }
+        assert !policy.permits(policy.origin,old,key,who)
+        assert pulse_sqlite.renew(mut db,who,29,50)?
+        for now in 29..32 {
+            assert pulse_sqlite.permits(mut db,who,now.to_i64(),false)? == (now < 30)
+        }
+        assert pulse_sqlite.role(mut db,1,11,false)? == 1
+        assert !pulse_sqlite.permits(mut db,who,29,true)?
+        assert pulse_sqlite.logout(mut db,who)?
+        assert !pulse_sqlite.logout(mut db,who)?
+        assert pulse_sqlite.revoke(mut db,1,11)? == 0
+    }
+}
+
+test "operations" {
+    let l = pulse_http.Limits {}
+    assert l.valid()
+    let large = pulse_http.Usage { mounts: 24,streams: 8,watches: 32,pending: 4,commands: 12,reconnects: 16 }
+    assert l.status(large,large,large) == 200
+    assert l.status(.{ mounts: 25 },.{},.{}) == 429
+    assert l.status(.{ streams: 9 },.{},.{}) == 429
+    assert l.status(.{ watches: 33 },.{},.{}) == 429
+    assert l.status(.{ pending: 5 },.{},.{}) == 429
+    assert l.status(.{ reconnects: 17 },.{},.{}) == 429
+    assert l.status(.{ commands: 13 },.{},.{}) == 429
+    assert l.status(.{},.{ mounts: 81 },.{}) == 429
+    assert l.status(.{},.{},.{ pending: 17 }) == 503
+    assert l.status(.{},.{},.{ mounts: 128,streams: 64,watches: 256,pending: 16,commands: 96,reconnects: 128 }) == 200
+    l.queue = l.frame-1
+    assert !l.valid()
+    l.queue = l.frame
+    assert l.valid()
+    let m = pulse_http.Metrics {}
+    for _i in 0..1000 { m.record(.Render,3) }
+    m.record(.Busy)
+    m.record(.Slow)
+    assert m.render_ms == 3000 && m.samples.len() == 64 && m.dropped == 938 && m.busy == 1 && m.slow == 1
+    for origin in ["https://", "https://a/b", "http://a", "https://A", "https://host:443","https://host:0","https://host:bad","https://a.b\n"] {
+        let policy = pulse_http.Policy { origin: origin.clone() }
+        assert !policy.valid()
+    }
+    let h = pulse_http.Hub.new(pulse.Pages.new(24,60,5))
+    let t = pulse_http.Traffic {}
+    let who = pulse.Scope { session: 11,principal: 11,tenant: 1,route: 7,build: 1 }
+    for i in 0..24 {
+        assert t.admit(h,l,who,0,.{ mounts: 1 }) == 200
+        assert h.open(who,0,"/boards/7","token",[1]) == .Some(i)
+    }
+    assert h.join(0,.{ slot: 1,gen: 2 },0)
+    h.closed(.{ slot: 1,gen: 2 },1)
+    h.closed(.{ slot: 1,gen: 2 },2)
+    assert t.admit(h,l,who,3,.{ mounts: 1 }) == 429
+    h.expire(6)
+    assert h.slots.len() == 23
+    h.expire(60)
+    assert h.slots.len() == 0 && h.index.len() == 0
+    for _i in 0..12 {
+        assert t.admit(h,l,who,900,.{ commands: 1,pending: 1 }) == 200
+        t.release(who)
+    }
+    assert t.admit(h,l,who,999,.{ commands: 1,pending: 1 }) == 429
+    assert t.admit(h,l,who,1000,.{ commands: 1,pending: 1 }) == 200
+}

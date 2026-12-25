@@ -21,8 +21,8 @@ jobs:
         suite: >-
           ${{ fromJSON(
             github.event_name == 'schedule' && '["asan", "ubsan"]' ||
-            github.event_name == 'workflow_dispatch' && '["verify", "http", "browser", "asan", "ubsan"]' ||
-            '["verify", "http", "browser"]'
+            github.event_name == 'workflow_dispatch' && '["verify", "http", "browser", "storage", "cluster", "production", "asan", "ubsan"]' ||
+            '["verify", "http", "browser", "storage", "cluster", "production"]'
           ) }}
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +50,14 @@ jobs:
           else
             sh tests/prepare.sh
           fi
+      - name: Durable application and recovery
+        if: matrix.suite == 'storage' || matrix.suite == 'cluster' || matrix.suite == 'production'
+        timeout-minutes: 12
+        run: |
+          if [ "${{ matrix.suite }}" = production ]; then sh tests/http.sh fetch; fi
+          sh tests/storage.sh fetch
+          sh tests/browser.sh fetch
+          python3 -B tests/storage/suite.py "${{ matrix.suite }}"
       - name: Live and native Chromium journeys
         if: matrix.suite == 'browser'
         timeout-minutes: 8

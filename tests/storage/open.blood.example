@@ -1,0 +1,7 @@
+namespace client
+
+pub fn main() needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = pulse_sqlite.open("fixture.db")?
+    defer db.close()
+    pulse_sqlite.migrate(mut db)?
+}

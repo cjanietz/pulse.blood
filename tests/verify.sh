@@ -21,6 +21,7 @@ for mode in --dev --release; do
     result=$(blood test "$mode" -k 'pulse.') || { echo "$result"; exit 1; }
     echo "$result"
     echo "$result" | grep -q 'picked=20 executed=20 passed=20 failed=0 skipped=0 refused=0'
+    sh tests/service.sh "$mode"
     sh tests/lifecycle.sh "$mode"
     sh tests/render.sh "$mode"
 done

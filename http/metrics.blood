@@ -1,0 +1,47 @@
+namespace pulse_http
+
+// Fixed aggregates only. The optional exporter pulls samples outside dispatch.
+@derive(Copy, Eq)
+pub enum Signal { Render, Slow, Retry, Denied, Busy, Committed, Coalesced, Resync, Failed, Closed, Throttle }
+@derive(Copy)
+pub struct Sample { kind: Signal, ms: u64 }
+pub struct Metrics {
+    mounts: u64 = 0
+    streams: u64 = 0
+    watches: u64 = 0
+    pending: u64 = 0
+    queued: u64 = 0
+    peak: u64 = 0
+    lag: u64 = 0
+    renders: u64 = 0
+    render_ms: u64 = 0
+    slow: u64 = 0
+    retries: u64 = 0
+    denials: u64 = 0
+    busy: u64 = 0
+    committed: u64 = 0
+    coalesced: u64 = 0
+    resync: u64 = 0
+    failures: u64 = 0
+    closed: u64 = 0
+    throttled: u64 = 0
+    dropped: u64 = 0
+    samples: Vec<Sample> = []
+}
+
+pub fn Metrics.record(mut m: Metrics, kind: Signal, ms: u64 = 0) {
+    match kind {
+        .Render => { m.renders += 1; m.render_ms += ms }
+        .Slow => { m.slow += 1 }
+        .Retry => { m.retries += 1 }
+        .Denied => { m.denials += 1 }
+        .Busy => { m.busy += 1 }
+        .Committed => { m.committed += 1 }
+        .Coalesced => { m.coalesced += 1 }
+        .Resync => { m.resync += 1 }
+        .Failed => { m.failures += 1 }
+        .Closed => { m.closed += 1 }
+        .Throttle => { m.throttled += 1 }
+    }
+    if m.samples.len() < 64 { m.samples.push(.{ kind,ms }) } else { m.dropped += 1 }
+}

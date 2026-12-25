@@ -204,8 +204,7 @@ pub fn Hub.flush<T: Copy + Eq>(mut h: Hub<T>, mut reactor: http.Reactor, transpo
     allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, view: (mut pulse.Batch<T>, move Context) -> ()) needs { std.sys.Net, std.sys.Poll } {
     h.expire(now)
     let _visits = h.dispatch(128)
-    for old in h.retired { let _closed = reactor.close_stream_sockets(transport, old) }
-    h.retired = []
+    h.reap(mut reactor,transport)
     for i in 0..h.slots.len() {
         let .Some(link) = h.slots[i].stream else { continue }
         let id = link.socket
@@ -240,4 +239,21 @@ pub fn Hub.private_refresh<T: Copy + Eq>(mut h: Hub<T>, i: u64, key: u64) {
     let link = current.clone()
     mark(mut link, key)
     h.slots[i].stream = .Some(move link)
+}
+
+// A gap covers every current attachment. Detached pages always rejoin dirty.
+pub fn Hub.resync<T: Copy + Eq>(mut h: Hub<T>) {
+    for i in 0..h.slots.len() {
+        let .Some(current) = h.slots[i].stream else { continue }
+        let link = current.clone()
+        link.dirty = true
+        link.selected = []
+        h.slots[i].stream = .Some(move link)
+    }
+}
+
+
+pub fn Hub.reap<T: Copy + Eq>(mut h: Hub<T>, mut reactor: http.Reactor, transport: http.SocketTransport) needs { std.sys.Net,std.sys.Poll } {
+    for old in h.retired { let _closed = reactor.close_stream_sockets(transport,old) }
+    h.retired = []
 }

@@ -1,0 +1,84 @@
+namespace client
+
+struct Candidate { id: http.ConnId, who: pulse.Scope, reply: http.Response }
+
+fn admit(mut s: Server, who: pulse.Scope, add: pulse_http.Usage) -> u16 {
+    let code = s.traffic.admit(s.hub,s.limits,who,s.now,add)
+    if code != 200 { s.metrics.record(.Throttle) }
+    code
+}
+
+fn authorized(mut db: bsqlite.Database, who: pulse.Scope) -> bool needs { std.sys.Fs,std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns / 1000000
+    (try pulse_sqlite.permits(mut db,who,now,!who.reader)) is .Ok(true)
+}
+
+fn send(mut pending: pulse_http.Replies, mut db: bsqlite.Database, mut r: http.Reactor,
+    transport: http.SocketTransport, now: http.Now, move c: Candidate) needs { std.sys.Fs,std.sys.Clock,std.sys.Net,std.sys.Poll } {
+    let reply = if authorized(mut db,c.who) { c.reply.clone() } else { reject(403) }
+    pending.send(mut r,transport,c.id,now,move reply,.Some(c.who))
+}
+
+// Authority has already been checked before dispatch. Check it again after
+// rendering and immediately before each handoff, even for queued controls.
+fn flush(mut s: Server,mut r: http.Reactor,transport: http.SocketTransport,mut db: bsqlite.Database)
+    needs { std.sys.Net,std.sys.Poll,std.sys.Fs,std.sys.Clock } {
+    s.hub.expire(s.now)
+    s.hub.reap(mut r,transport)
+    let _visits = s.hub.dispatch(128)
+    let models = s.models.clone()
+    let users = s.users.clone()
+    let signer = s.signer.clone()
+    let i = s.hub.slots.len()
+    while i > 0 {
+        i -= 1
+        let .Some(link) = s.hub.slots[i].stream else { continue }
+        if !link.dirty && !link.overflow && link.controls.len() == 0 { continue }
+        let who = s.hub.slots[i].scope
+        let id = link.socket
+        let cursor = link.cursor
+        let start = std.sys.Clock.now()
+        let candidate = s.hub.frames(i,s.now,{ user => access(users,user) },{ user => models[slot(user)].version }) { b, move ctx =>
+            view(mut b,ctx,models[slot(ctx.scope)],signer)
+        }
+        let elapsed = std.sys.Clock.now()-start
+        s.metrics.record(.Render,elapsed/1000000)
+        let .Some(events) = candidate else {
+            s.metrics.record(.Failed)
+            let _closed = r.close_stream_sockets(transport,id)
+            s.hub.closed(id,s.now)
+            continue
+        }
+        for event in events {
+            if !authorized(mut db,who) {
+                s.metrics.record(.Denied)
+                s.hub.discard(i)
+                break
+            }
+            cursor += 1
+            if !pulse_http.accepted(r.push_sse_sockets(transport,id,event.kind,"${cursor}",event.data,s.now)) {
+                s.metrics.record(.Slow)
+                let _closed = r.close_stream_sockets(transport,id)
+                s.hub.closed(id,s.now)
+                break
+            }
+        }
+    }
+    s.hub.reap(mut r,transport)
+}
+
+fn observe(mut s: Server,r: http.Reactor) {
+    s.metrics.mounts = s.hub.pages.len()
+    s.metrics.watches = s.hub.index.len()
+    s.metrics.pending = s.traffic.pending.len()
+    s.metrics.streams = r.stream_count()
+    s.metrics.queued = 0
+    for p in s.hub.slots {
+        if p.stream is .Some(link) { s.metrics.queued += r.stream_queued(link.socket) ?? 0 }
+    }
+    if s.metrics.queued > s.metrics.peak { s.metrics.peak = s.metrics.queued }
+}
+
+fn report(m: pulse_http.Metrics,drain: bool) -> str {
+    "drain=${drain} mounts=${m.mounts} streams=${m.streams} watches=${m.watches} pending=${m.pending} queued=${m.queued} peak=${m.peak} lag=${m.lag} renders=${m.renders} ms=${m.render_ms} denied=${m.denials} busy=${m.busy} committed=${m.committed} slow=${m.slow} coalesced=${m.coalesced} retry=${m.retries} resync=${m.resync} failed=${m.failures} closed=${m.closed} throttled=${m.throttled}"
+}

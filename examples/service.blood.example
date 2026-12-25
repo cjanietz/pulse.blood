@@ -1,0 +1,66 @@
+namespace client
+
+test "service types" {
+    let op = pulse.Operation<bool> { action: true, record: 3, expected: .Some(1), token: "op" }
+    let snapshot = pulse.Projection<bool> { model: op.action, version: 2 }
+    let receipt = pulse.Receipt { record: op.record, version: snapshot.version, changed: true }
+    let result = pulse.Completion<u64> { result: .Ok(receipt.clone()), topics: [3,3] }
+    let feed = pulse.Feed<u64> { floor: 0, high: 1, changes: [
+        .{ position: 1, publication: .{ tenant: 1, topic: 3, version: receipt.version } }
+    ] }
+    assert result.outcome().topics.len() == 1 && feed.changes[0].publication.topic == 3
+}
+
+struct Memory { tenant: u64, version: u64 = 1, complete: bool = false }
+
+fn read(state: Memory, who: pulse.Scope) -> Option<pulse.Projection<bool>> {
+    if state.tenant != who.tenant || who.principal == 0 { return .None }
+    .Some(pulse.Projection { model: state.complete, version: state.version })
+}
+
+fn save(mut state: Memory, who: pulse.Scope, op: pulse.Operation<bool>) -> pulse.Completion<u64> {
+    if read(state, who) is .None || who.principal != 1 { return .{ result: .Err(.Denied) } }
+    if op.expected != .Some(state.version) { return .{ result: .Err(.Conflict) } }
+    let changed = op.action != state.complete
+    if changed { state.version += 1; state.complete = op.action }
+    .{ result: .Ok(.{ record: op.record, version: state.version, changed }), topics: [who.route] }
+}
+
+test "memory trace" {
+    let board = Memory { tenant: 1 }
+    let who = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
+    let reader = who
+    reader.principal = 2
+    let outsider = reader
+    outsider.tenant = 2
+    let op = pulse.Operation<bool> { action: true, record: 1, expected: .Some(1), token: "first" }
+    assert read(board, outsider) is .None
+    assert save(mut board, reader, op).outcome().status == .Denied
+    let .Some(before) = read(board, reader) else { assert false; return }
+    assert save(mut board, who, op).outcome().status == .Committed
+    assert save(mut board, who, op).outcome().status == .Conflict
+    let .Some(after) = read(board, reader) else { assert false; return }
+    assert !before.model && before.version == 1
+    assert after.model && after.version == 2
+    op.expected = .Some(2)
+    assert save(mut board, who, op).outcome().status == .Unchanged
+    assert board.version == 2
+}
+
+test "service settlement" {
+    let pages = pulse.Pages.new(1, 10, 5)
+    let who = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
+    let .Ok(page) = pages.mount(1, who, true, 0) { _ => } else { assert false; return }
+    let registry = pulse.registry<u64>()
+    for reason in [pulse.StoreError.Denied, .Uncertain, .Conflict, .Invalid] {
+        let c = pulse.Completion<u64> { result: .Err(reason), topics: [7] }
+        let result = pages.settle(page, who, 1, .{}, "req", .Some(1), "draft", "private", c)
+        if reason == .Uncertain { assert result.status == .Reconcile }
+        registry.committed(who, result)
+        assert registry.sequence() == 0
+    }
+    let written = pulse.Completion<u64> { result: .Ok(.{ record: 1, version: 2, changed: true }), topics: [7] }
+    assert pages.settle(page, who, 10, .{}, "req", .Some(1), "", "", written).status == .Inactive
+    registry.committed(who, written.outcome())
+    assert registry.sequence() == 1
+}

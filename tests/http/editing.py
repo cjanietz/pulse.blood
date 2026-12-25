@@ -332,3 +332,42 @@ def race(browser,base):
         state = field.evaluate("e=>[e.selectionStart,e.selectionEnd,e===document.activeElement]")
         assert state == [3,5,True], state
         assert "private newer text" not in sibling.content() and len(attempts)==1
+
+
+def limits(browser,base):
+    with browser.new_context() as ctx:
+        x=mock(ctx,base)
+        x.get_by_label("Edit title").fill("accepted")
+        x.evaluate("""() => {
+            field().dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+            frame(5,2,n=>n.append('é'.repeat(32768)));
+        }""")
+        expect(x.get_by_text("Open a fresh page")).to_be_visible()
+        expect(x.get_by_label("Edit title")).to_have_value("accepted")
+
+        def extra(route):
+            response=route.fetch()
+            added=''.join(f'<div id="pulse-{i}" data-revision="1"></div>' for i in range(7,10))
+            route.fulfill(response=response,body=response.text().replace("</main>",added+"</main>"))
+        ctx.route("**/boards/7?edit=2",extra)
+        y=mock(ctx,base)
+        y.get_by_label("Edit title").fill("still here")
+        y.evaluate("""() => {
+            for(let i=1;i<=9;i++){
+                const node=document.getElementById('pulse-'+i);
+                node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+                frame(i,2);
+                if (i<9 && sources[0].closed) throw Error("early cutoff");
+            }
+        }""")
+        expect(y.get_by_text("Open a fresh page")).to_be_visible()
+        expect(y.get_by_label("Edit title")).to_have_value("still here")
+
+        z=mock(ctx,base)
+        assert z.evaluate("""() => {
+            const delays=[];
+            window.setTimeout=(_,ms)=>delays.push(ms);
+            sources[0].onerror();
+            sources[0].onerror();
+            return delays.length===1 && delays[0]>=188 && delays[0]<=250 && !posts.length;
+        }""")

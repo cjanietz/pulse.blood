@@ -1,0 +1,98 @@
+namespace pulse_http
+
+@derive(Copy)
+pub struct Budget {
+    mounts: u64
+    streams: u64
+    watches: u64
+    pending: u64
+    commands: u64
+    reconnects: u64
+}
+
+pub struct Limits {
+    actor: Budget = .{ mounts: 24,streams: 8,watches: 32,pending: 4,commands: 12,reconnects: 16 }
+    tenant: Budget = .{ mounts: 80,streams: 40,watches: 160,pending: 12,commands: 48,reconnects: 64 }
+    process: Budget = .{ mounts: 128,streams: 64,watches: 256,pending: 16,commands: 96,reconnects: 128 }
+    frame: u64 = 49152
+    queue: u64 = 65536
+}
+
+fn within(a: Budget,b: Budget) -> bool {
+    a.streams > 0 && a.streams <= a.mounts && a.watches >= a.streams && a.pending > 0 &&
+    a.commands > 0 && a.reconnects > 0 && a.mounts <= b.mounts && a.streams <= b.streams &&
+    a.watches <= b.watches && a.pending <= b.pending && a.commands <= b.commands && a.reconnects <= b.reconnects
+}
+
+pub fn Limits.valid(s: Limits) -> bool {
+    within(s.actor,s.tenant) && within(s.tenant,s.process) && within(s.process,s.process) &&
+    s.frame >= 1024 && s.frame <= s.queue && s.queue <= 131072 && s.process.mounts <= 128 &&
+    s.process.streams <= 64 && s.process.pending <= 16 && s.process.watches <= 8192
+}
+
+pub struct Usage {
+    mounts: u64 = 0
+    streams: u64 = 0
+    watches: u64 = 0
+    pending: u64 = 0
+    commands: u64 = 0
+    reconnects: u64 = 0
+}
+
+pub fn Usage.fits(u: Usage, b: Budget) -> bool {
+    u.mounts <= b.mounts && u.streams <= b.streams && u.watches <= b.watches &&
+    u.pending <= b.pending && u.commands <= b.commands && u.reconnects <= b.reconnects
+}
+
+pub fn Limits.status(l: Limits, actor: Usage, tenant: Usage, total: Usage) -> u16 {
+    if !actor.fits(l.actor) || !tenant.fits(l.tenant) { return 429 }
+    if !total.fits(l.process) { return 503 }
+    200
+}
+
+// One second windows. Store only admitted events, bounded by the process budgets.
+pub struct Traffic {
+    window: u64 = 0
+    commands: Vec<pulse.Scope> = []
+    joins: Vec<pulse.Scope> = []
+    pending: Vec<pulse.Scope> = []
+}
+
+fn member(a: pulse.Scope,b: pulse.Scope,level: u64) -> bool {
+    level == 2 || (a.tenant == b.tenant && (level == 1 || a.principal == b.principal))
+}
+
+fn used<T: Copy + Eq>(h: Hub<T>, t: Traffic, who: pulse.Scope, level: u64, add: Usage) -> Usage {
+    let n = add.clone()
+    for page in h.slots {
+        if !member(who,page.scope,level) { continue }
+        n.mounts += 1
+        if page.stream is .Some(_) { n.streams += 1 }
+    }
+    // The durable board has at most four registrations per attached screen.
+    n.watches = n.streams * 4
+    for a in t.commands { if member(who,a,level) { n.commands += 1 } }
+    for a in t.joins { if member(who,a,level) { n.reconnects += 1 } }
+    for a in t.pending { if member(who,a,level) { n.pending += 1 } }
+    move n
+}
+
+pub fn Traffic.admit<T: Copy + Eq>(mut t: Traffic, h: Hub<T>, l: Limits, who: pulse.Scope, now: u64, add: Usage) -> u16 {
+    if now / 1000 != t.window {
+        t.window = now / 1000
+        t.commands = []
+        t.joins = []
+    }
+    let status = l.status(used(h,t,who,0,add),used(h,t,who,1,add),used(h,t,who,2,add))
+    if status == 200 {
+        if add.commands > 0 { t.commands.push(who); t.pending.push(who) }
+        if add.reconnects > 0 { t.joins.push(who) }
+    }
+    status
+}
+
+pub fn Traffic.release(mut t: Traffic, who: pulse.Scope) {
+    for i in 0..t.pending.len() {
+        if t.pending[i] == who { let _gone = try t.pending.remove(i); return }
+    }
+}

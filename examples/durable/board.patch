@@ -1,0 +1,37 @@
+--- client/app.blood
++++ client/app.blood
+@@ -1,19 +1,24 @@
+ namespace client
+ 
++@derive(std.Json)
+ struct Task { id: u64, title: str, done: bool = false, version: u64 = 1 }
++@derive(std.Json)
+ struct Board {
++    owner: u64 = 0
+     version: u64 = 0
+     next: u64 = 4
+     rows: Vec<Task> = [Task { id: 1, title: "Tea" }, Task { id: 2, title: "Coffee" }, Task { id: 3, title: "Milk" }]
+ }
+ 
+ @derive(Copy, Eq)
+-enum Action { Create, Rename, Complete, Reopen, Delete }
++enum Action { Reserve, Release, Create, Rename, Complete, Reopen, Delete }
+ @derive(Copy, Eq)
+ enum Topic { Board { id: u64 }, Task { board: u64, id: u64 } }
+ 
+ fn actions() -> Result<pulse.Actions<Action>,pulse.Invalid> {
+     pulse.bindings<Action>([
++        .{ name: "reserve", message: .Reserve, guarded: true },
++        .{ name: "release", message: .Release, guarded: true },
+         .{ name: "create", message: .Create, fields: ["title"] },
+         .{ name: "rename", message: .Rename, record: true, guarded: true, fields: ["title"] },
+         .{ name: "complete", message: .Complete, record: true, guarded: true },
+@@ -22,7 +27,7 @@
+     ])
+ }
+ 
+-fn writable(who: pulse.Scope) -> bool { allowed(who) && who.principal % 10 != 3 }
++fn writable(who: pulse.Scope) -> bool { allowed(who) && !who.reader }
+ 
+ fn change(board: Board, edit: pulse.Input<Action>, who: pulse.Scope) -> pulse.Decision<Board,Topic> {
+     if !writable(who) { return .Denied }

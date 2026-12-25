@@ -1,0 +1,47 @@
+namespace pulse_http
+
+// Reserve a generational raw stream for one deferred HTTP response.
+// Only the HTTP version is known before commit. No heartbeat or status
+// can be sent while the application awaits the writer.
+pub fn defer_reply(mut tx: std.bytes.Bytes) -> http.StreamAction {
+    tx.push_str("HTTP/1.1 ")
+    .StartSse { config: .{ max_queue_bytes: 131072, heartbeat_ms: 0, write_timeout_ms: 10000 } }
+}
+
+struct Queued { id: http.ConnId, scope: Option<pulse.Scope> }
+pub struct Replies { priv pending: Vec<Queued> = [] }
+
+pub fn Replies.send(mut replies: Replies, mut r: http.Reactor, transport: http.SocketTransport,
+    id: http.ConnId, now: http.Now, move reply: http.Response, scope: Option<pulse.Scope> = .None) needs { std.sys.Net, std.sys.Poll } {
+    let tx = std.bytes.Bytes.new()
+    http.write_response(mut tx, protect(move reply), now.date, true, .Full)
+    let result = r.push_sse_raw_sockets(transport, id, tx.view_range(9, tx.len()), now.ms)
+    if result is .Queued { replies.pending.push(.{ id,scope }) }
+    if result is .Sent { let _closed = r.close_stream_sockets(transport, id) }
+}
+
+// Call before writable dispatch to cancel retained private output on denial.
+pub fn Replies.revalidate(mut replies: Replies, mut r: http.Reactor, transport: http.SocketTransport,
+    allowed: (pulse.Scope) -> bool) needs { std.sys.Net, std.sys.Poll } {
+    let i = replies.pending.len()
+    while i > 0 {
+        i -= 1
+        let p = replies.pending[i]
+        if p.scope is .Some(who) && !allowed(who) {
+            let _closed = r.close_stream_sockets(transport,p.id)
+            let _old = try replies.pending.remove(i)
+        }
+    }
+}
+
+pub fn Replies.drain(mut replies: Replies, mut r: http.Reactor, transport: http.SocketTransport) needs { std.sys.Net, std.sys.Poll } {
+    let i = replies.pending.len()
+    while i > 0 {
+        i -= 1
+        let id = replies.pending[i].id
+        if r.stream_queued(id) is .Some(n) && n > 0 { continue }
+        let _closed = r.close_stream_sockets(transport, id)
+        let _old = try replies.pending.remove(i)
+    }
+}
+pub fn Replies.new() -> Replies { Replies {} }

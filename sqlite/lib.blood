@@ -1,0 +1,52 @@
+namespace pulse_sqlite
+
+// A caller must discard the handle after failed publish or configuration.
+fn wrong_owner(bad: bool) requires !bad {}
+
+fn release(move end: bsqlite.StatementEnd) -> bool {
+    match move end {
+        .Closed => true
+        .Failed(_) => false
+        .WrongOwner(stmt) => {
+            let _: () = loop (cur: bsqlite.Statement = move stmt) {
+                match move bsqlite.Statement.release_closed(move cur) {
+                    .None => break
+                    .Some(other) => { wrong_owner(true)
+                        continue(move other) }
+                }
+            }
+            false
+        }
+    }
+}
+
+fn first(mut st: bsqlite.Statement, mut db: bsqlite.Database) -> bsqlite.OwnedVal needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !(st.step(mut db)? is .Row) { fail .Usage }
+    st.column(0)?.to_owned()
+}
+
+fn setting(mut db: bsqlite.Database, sql: str) -> bsqlite.OwnedVal needs { std.sys.Fs } fails { bsqlite.Error } {
+    let st = db.prepare(sql)?
+    let result = try first(mut st, mut db)
+    let closed = release(bsqlite.Statement.finish(move st, mut db))
+    if !closed { fail .Io }
+    match move result { .Ok(value) => value, .Err(e) => fail e }
+}
+
+pub fn verify(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let mode = setting(mut db, "PRAGMA journal_mode")?
+    if !(mode.as_str() is .Some(m) && m == "wal") ||
+        !(setting(mut db, "PRAGMA foreign_keys")? is .Int(1)) ||
+        !(setting(mut db, "PRAGMA synchronous")? is .Int(2)) { fail .Usage }
+}
+
+pub fn open(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
+    if path == "" || path == ":memory:" || path.starts_with("file:") || path.contains("\0") { fail .Usage }
+    let db = bsqlite.Database.open_rw(path)?
+    errdefer bsqlite.Database.close(move db)
+    let _supported = schema_version(mut db)?
+    db.set_busy_timeout(std.time.millis(50))
+    let _ = db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL")?
+    verify(mut db)?
+    move db
+}

@@ -6,7 +6,19 @@ pub fn Policy.valid(p: Policy) -> bool {
     if p.origin.contains("?") || p.origin.contains("#") || p.origin.contains("@") ||
         p.origin.contains("\\") || p.origin.contains(" ") { return false }
     if p.production {
-        return !p.guest && p.origin.starts_with("https://") && p.origin.len > 8 && p.origin.split("/").len() == 3
+        if p.guest || !p.origin.starts_with("https://") || p.origin.len <= 8 { return false }
+        let parts = p.origin[8..p.origin.len].clone().split(":")
+        if parts.len() > 2 || parts[0].len > 253 { return false }
+        if parts.len() == 2 {
+            let port = std.num.parse_u64(parts[1]) ?? return false
+            if port == 0 || port > 65535 || port == 443 || parts[1] != "${port}" { return false }
+        }
+        for label in parts[0].split(".") {
+            if label.len == 0 || label.len > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+            let bytes: [u8] = label
+            for b in bytes { if !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45) { return false } }
+        }
+        return true
     }
     p.origin.starts_with("http://127.0.0.1:") && p.origin.split("/").len() == 3
 }
@@ -51,4 +63,13 @@ pub fn fresh(path: str) -> http.Response {
         h.body { b => b.link(.{ href: path.clone() }, "Open a fresh page") }
     } else { return failure() }
     response(409, move html)
+}
+
+
+pub fn private_stream(mut tx: std.bytes.Bytes,date: [u8]) {
+    let head = http.begin_response(mut tx,200,date)
+    let reply = protect(http.Response.text(200,""))
+    http.push_header_lines(mut tx,head,reply.headers)
+    http.push_header_lines(mut tx,head,"Content-Type: text/event-stream\r\nX-Accel-Buffering: no\r\nConnection: close\r\n")
+    http.finish_headers(mut tx,move head)
 }

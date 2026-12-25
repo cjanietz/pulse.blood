@@ -1,0 +1,8 @@
+Package {
+    name: "pulse_sqlite"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "pulse", caps: [] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

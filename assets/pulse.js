@@ -16,6 +16,7 @@
   let retired = false, hidden = false, restoring = false, uncertain = false;
 
   // Protected values never include hidden fields, destinations or credentials.
+  const limits = Object.freeze({editors: 16, draftBytes: 4096, roots: 8, rootBytes: 65536});
   const drafts = new Map(), deferred = new Map(), composing = new Set();
   const editorSelector = "form[data-pulse-editor]";
   const editable = 'input[type=text],textarea,input[type=checkbox]';
@@ -55,7 +56,7 @@
     if (!key || (previous && previous.mount !== mount)) return null;
     const fields = values(form);
     const size = new TextEncoder().encode(JSON.stringify(fields)).length;
-    if ((!previous && drafts.size >= 16) || size > 4096) {
+    if ((!previous && drafts.size >= limits.editors) || size > limits.draftBytes) {
       if (previous) restore(form, previous);
       else form.reset();
       status.textContent = "Draft limit reached. Finish an edit or shorten the text.";
@@ -289,7 +290,7 @@
       } catch { /* Retry only the read. */ }
       finally { clearTimeout(deadline); }
       if (epoch === generation) recover();
-    }, backoff);
+    }, Math.ceil(backoff * (0.75 + 0.25 * Math.random())));
     backoff = Math.min(backoff * 2, 5000);
   }
 
@@ -332,7 +333,7 @@
     const data = doc.body.dataset;
     const main = doc.getElementById("pulse");
     if (!local(url) || data.page !== path || data.protocol !== protocol || data.build !== build ||
-        data.mount === mount || !/^\d+-\d+$/.test(data.mount) ||
+        data.mount === mount || !/^(?:\d{1,20}-)?\d{1,20}-\d{1,20}$/.test(data.mount) ||
         main?.children.length !== keys.size || main.childNodes.length !== keys.size ||
         main.querySelector("[data-pulse-canonical]")?.dataset.pulseCanonical !== url.pathname + url.search) return false;
     const ids = new Set();
@@ -451,7 +452,11 @@
         !safe(next)) return false;
     if (after > before) {
       if (busy(current)) {
-        if (html.length > 65536) return false;
+        if (new TextEncoder().encode(html).length > limits.rootBytes ||
+            (!deferred.has(target) && deferred.size >= limits.roots)) {
+          retire(false);
+          return false;
+        }
         const prior = deferred.get(target);
         if (!prior || counter(prior.revision) < after) deferred.set(target, frame);
         return true;

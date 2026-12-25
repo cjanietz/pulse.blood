@@ -1,0 +1,48 @@
+namespace client
+
+@derive(std.Json)
+struct Args { user: u64, event: str, record: u64, version: u64, title: str, token: str, route: u64, lookup: bool }
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, bsqlite.Error } {
+    let a = std.json.decode<Args>(std.sys.Env.var("PULSE_TEST") ?? return) ?? return
+    let db = pulse_sqlite.open(file)?
+    defer db.close()
+    pulse_sqlite.migrate(mut db)?
+    if a.event == "init" { return }
+    let who = pulse.Scope { session: a.user, principal: a.user, tenant: 1, route: a.route, build: 1 }
+    if a.event == "rotate" {
+        if !pulse_sqlite.rotate(mut db,who,std.sys.Clock.wall().ns/1000000,a.record)? { return }
+        who.session = a.record
+    }
+    if a.event == "logout" {
+        who.session = a.record
+        if pulse_sqlite.logout(mut db,who)? { std.sys.Stdio.write_out(std.bytes.of_str("logged out"))? }
+        return
+    }
+    if a.event == "rotate" || a.event == "login" {
+        let secret = std.sys.Env.var("PULSE_KEY") ?? return
+        if !pulse_sqlite.permits(mut db,who,std.sys.Clock.wall().ns/1000000,false)? { return }
+        let policy = pulse_http.Policy { origin: "https://app.test" }
+        let value = policy.cookie(http.Cookie.sign(std.bytes.of_str(secret),"sid-${who.session}")) ?? return
+        std.sys.Stdio.write_out(std.bytes.of_str(value))?
+        return
+    }
+    let fields: Vec<pulse.Field> = [.{ name: "event", value: a.event.clone() }]
+    if a.event == "create" || a.event == "rename" { fields.push(.{ name: "title", value: a.title.clone() }) }
+    if a.event != "create" { fields.push(.{ name: "version",value: "${a.version}" }) }
+    if a.record > 0 { fields.push(.{ name: "id",value: "${a.record}" }) }
+    let .Ok(b) = actions() else { return }
+    let .Ok(input) = b.decode(fields) else { return }
+    let w = pulse_sqlite.Write { who,token: a.token.clone(),expires: 9000000000000, inputs: "${a.event}/${a.record}/${a.version}/${a.title}" }
+    let c = if a.lookup { pulse_sqlite.lookup(mut db,w)? ?? return }
+        else { pulse_sqlite.commit(mut db,w,{ model => stage(model,who,input) }) }
+    let status = match c.outcome().status {
+        .Committed => "changed"
+        .Denied => "denied"
+        .Unchanged => if c.duplicate { "duplicate" } else { "unchanged" }
+        .Conflict => "conflict"
+        .Validation => "invalid"
+        _ => "error"
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str(status))?
+}

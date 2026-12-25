@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from playwright.sync_api import sync_playwright, expect
 from board import board
 from native import server
-from editing import signals, controls, conflicts, reconnect, privacy, race
+from editing import signals, controls, conflicts, reconnect, privacy, race, limits
 from board_controls import live, visit, click, link, save, rows
 
 
@@ -249,7 +249,7 @@ def run():
             print("Journey", mode, flush=True)
             with server() as base:
                 journey(browser, base, mode == "live")
-        for case in (navigation, collaboration, signals, controls, conflicts, privacy, race, reconnect):
+        for case in (navigation, collaboration, signals, controls, limits, conflicts, privacy, race, reconnect):
             print("Journey", case.__name__, flush=True)
             with server() as base:
                 case(browser, base)

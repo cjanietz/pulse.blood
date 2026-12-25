@@ -51,6 +51,7 @@ pub fn Hub.lookup<T: Copy + Eq>(h: Hub<T>, wire: str, who: pulse.Scope, now: u64
 }
 
 pub struct Context {
+    mount: str = ""
     scope: pulse.Scope
     path: str
     query: str = ""
@@ -75,7 +76,7 @@ fn Hub.refresh<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, view: (mut pulse.B
         let before = version(scope)
         let errors = h.pages.feedback(p.mount, p.scope, now) ?? return .None
         let legacy = pulse.feedback(errors, pulse.Editor {})
-        let ctx = Context { scope, errors: move errors, path: p.path.clone(), query: p.query.clone(), csrf: p.csrf.clone(),
+        let ctx = Context { mount: p.mount.wire(), scope, errors: move errors, path: p.path.clone(), query: p.query.clone(), csrf: p.csrf.clone(),
             draft: legacy.draft.clone(), error: legacy.error.clone() }
         let document: Option<u64> = if only is .None { .Some(65536) } else { .None }
         view(mut batch, move ctx)

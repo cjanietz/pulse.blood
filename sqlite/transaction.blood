@@ -1,0 +1,124 @@
+namespace pulse_sqlite
+
+// The host verifies the token signature and action binding before constructing
+// this request. Storage checks its deadline after acquiring the write lock.
+pub struct Write {
+    who: pulse.Scope
+    token: str
+    expires: i64
+    inputs: str
+}
+
+pub struct Mutation {
+    model: str
+    receipt: pulse.Receipt
+    topics: Vec<u64>
+}
+
+fn unsigned(v: bsqlite.OwnedVal) -> u64 fails { bsqlite.Error } {
+    let .Some(s) = v.as_str() else { fail .Corrupt }
+    std.num.parse_u64(s) ?? fail .Corrupt
+}
+
+fn actor(who: pulse.Scope) -> str { "${who.tenant}/${who.principal}/${who.route}" }
+
+pub fn permits(mut db: bsqlite.Database, who: pulse.Scope, now: i64, write: bool) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT editable FROM sessions WHERE id=? AND principal=? AND tenant=? AND idle>? AND deadline>?",
+        [num(who.session),num(who.principal),num(who.tenant),.Int(now),.Int(now)])?
+    rows.rows.len() == 1 && (!write || rows.rows[0].vals[0] is .Int(1))
+}
+
+fn digest(w: Write) -> str {
+    std.enc.hex_32(std.crypto.sha256("v1/${w.inputs}"))
+}
+
+fn prior(mut db: bsqlite.Database, w: Write) -> Option<pulse.Completion<u64>> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT actor,inputs,record,version,changed FROM receipts WHERE token=?", [text(w.token)])?
+    if rows.rows.len() == 0 { return .None }
+    let vs = rows.rows[0].vals
+    if !(vs[0].as_str() is .Some(a) && a == actor(w.who)) ||
+       !(vs[1].as_str() is .Some(d) && d == digest(w)) {
+        return .Some(.{ result: .Err(.Denied) })
+    }
+    .Some(.{ result: .Ok(.{ record: unsigned(vs[2])?, version: unsigned(vs[3])?, changed: vs[4] is .Int(1) }), duplicate: true })
+}
+
+fn check(mut db: bsqlite.Database, w: Write, now: i64) -> Option<pulse.Completion<u64>> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !permits(mut db, w.who, now, true)? { return .Some(.{ result: .Err(.Denied) }) }
+    if expired(w,now) { return .Some(.{ result: .Err(.Expired) }) }
+    if w.token == "" || w.token.len > 512 || w.inputs.len > 8192 { return .Some(.{ result: .Err(.Invalid) }) }
+    prior(mut db,w)?
+}
+
+pub fn lookup(mut db: bsqlite.Database, w: Write) -> Option<pulse.Completion<u64>> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let _ = db.exec("BEGIN")?
+    errdefer { let _rollback = try db.exec("ROLLBACK") }
+    let result = check(mut db,w,std.sys.Clock.wall().ns / 1000000)?
+    let _ = db.exec("COMMIT")?
+    move result
+}
+
+fn append(mut db: bsqlite.Database, who: pulse.Scope, version: u64, topic: u64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if topic == 0 { fail .Usage }
+    let _ = db.exec("UPDATE bounds SET high=high+1")?
+    let _ = db.exec_params("INSERT INTO feed SELECT high,?,?,? FROM bounds",[num(who.tenant),num(topic),num(version)])?
+}
+
+fn transaction(mut db: bsqlite.Database, w: Write, apply: (Option<str>) -> Result<Mutation,pulse.StoreError>)
+    -> pulse.Completion<u64> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let now = std.sys.Clock.wall().ns / 1000000
+    if check(mut db,w,now)? is .Some(done) { return done.clone() }
+    let current = load(mut db,w.who.tenant,w.who.route)?
+    let next = match apply(current) {
+        .Err(reason) => { return .{ result: .Err(reason) } }
+        .Ok(m) => m.clone()
+    }
+    let r = next.receipt
+    let topics: Vec<u64> = []
+    if r.changed {
+        if next.topics.len() == 0 || next.topics.len() > 32 { fail .Usage }
+        save(mut db,w.who.tenant,w.who.route,next.model)?
+        for topic in next.topics {
+            if for old in topics { if old == topic { break true } } else { false } { continue }
+            topics.push(topic.clone())
+        }
+    }
+    let _ = db.exec_params("INSERT INTO receipts VALUES(?,?,?,?,?,?,?)", [text(w.token),text(actor(w.who)),text(digest(w)),
+        .Int(w.expires),num(r.record),num(r.version),.Int(if r.changed { 1 } else { 0 })])?
+    for topic in topics { append(mut db,w.who,r.version,topic)? }
+    .{ result: .Ok(r.clone()), topics: move topics }
+}
+
+pub fn commit(mut db: bsqlite.Database, w: Write, apply: (Option<str>) -> Result<Mutation,pulse.StoreError>)
+    -> pulse.Completion<u64> needs { std.sys.Fs, std.sys.Clock } {
+    if (try db.exec("BEGIN IMMEDIATE")) is .Err(reason) {
+        if reason is .Busy { return .{ result: .Err(.Busy) } }
+        return .{ result: .Err(.Failure) }
+    }
+    let candidate = try transaction(mut db,w,{ model => apply(model) })
+    let .Ok(result) = candidate else {
+        let _rollback = try db.exec("ROLLBACK")
+        return .{ result: .Err(.Failure) }
+    }
+    if result.result is .Err(_) || result.duplicate {
+        let _rollback = try db.exec("ROLLBACK")
+        return result.clone()
+    }
+    if (try db.exec("COMMIT")) is .Err(_) { return .{ result: .Err(.Uncertain) } }
+    result.clone()
+}
+
+pub fn authorized_read(mut db: bsqlite.Database, who: pulse.Scope)
+    -> Result<Option<str>,pulse.StoreError> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let _ = db.exec("BEGIN")?
+    errdefer { let _rollback = try db.exec("ROLLBACK") }
+    if !permits(mut db,who,std.sys.Clock.wall().ns / 1000000,false)? {
+        let _ = db.exec("ROLLBACK")?
+        return .Err(.Denied)
+    }
+    let data = load(mut db,who.tenant,who.route)?
+    let _ = db.exec("COMMIT")?
+    .Ok(move data)
+}
+
+pub fn expired(w: Write, now: i64) -> bool { w.expires <= now }

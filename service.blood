@@ -1,0 +1,66 @@
+namespace pulse
+
+// A read packages all related roots at one application version.
+pub struct Projection<M> { model: M, version: u64 }
+pub struct Operation<A> {
+    action: A
+    record: u64
+    expected: Option<u64>
+    token: str
+}
+pub struct Receipt { record: u64, version: u64, changed: bool }
+@derive(Copy, Eq)
+pub enum StoreError { Busy, Denied, Conflict, Invalid, Expired, Failure, Uncertain }
+pub struct Change<T: Copy + Eq> { position: u64, publication: Publication<T> }
+pub struct Feed<T: Copy + Eq> {
+    floor: u64
+    high: u64
+    changes: Vec<Change<T>> = []
+}
+
+pub struct Completion<T: Copy + Eq> {
+    result: Result<Receipt,StoreError>
+    topics: Vec<T> = []
+    duplicate: bool = false
+}
+
+pub fn Completion.outcome<T: Copy + Eq>(c: Completion<T>) -> Outcome<T> {
+    let code: Status = match c.result {
+        .Ok(r) => if r.changed && !c.duplicate { .Committed } else { .Unchanged }
+        .Err(.Uncertain) => .Reconcile
+        .Err(.Denied) => .Denied
+        .Err(.Conflict) => .Conflict
+        .Err(.Invalid) => .Validation
+        .Err(.Expired) => .Inactive
+        .Err(_) => .Failure
+    }
+    Outcome { status: code, topics: if code == .Committed { unique(c.topics.clone()) } else { [] } }
+}
+
+// A late commit still belongs to watchers. Only a live page receives feedback.
+// The caller owns authorization at dispatch, transaction and handoff.
+pub fn Pages.settle<T: Copy + Eq>(mut p: Pages, page: Mount, scope: Scope, now: u64,
+    editor: Editor, request: str, base: Option<u64>, draft: str, error: str,
+    completion: Completion<T>) -> Outcome<T> {
+    let result = completion.outcome()
+    let i = locate(p, page, scope, now) ?? return Outcome { status: .Inactive }
+    if result.status == .Validation || result.status == .Conflict {
+        let entries = p.entries[i].errors.clone()
+        for pos in 0..entries.len() {
+            if entries[pos].editor == editor { let _old = try entries.remove(pos); break }
+        }
+        if entries.len() >= 16 || draft.len > 4096 || error.len > 4096 || request.len > 128 {
+            return Outcome { status: .Failure }
+        }
+        entries.push(Feedback { editor, request: request.clone(), base, draft: draft.clone(), error: error.clone() })
+        p.entries[i].errors = move entries
+    } else if result.status == .Committed || result.status == .Unchanged {
+        for pos in 0..p.entries[i].errors.len() {
+            if p.entries[i].errors[pos].editor == editor {
+                let _old = try p.entries[i].errors.remove(pos)
+                break
+            }
+        }
+    }
+    move result
+}

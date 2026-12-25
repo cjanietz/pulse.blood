@@ -1,0 +1,17 @@
+namespace pulse_http
+
+// Opaque operation proof for one rendered form. The nonce must be unique
+// per issuance. Canonical encoding prevents alternate spellings of a receipt.
+pub fn issue(key: [u8], who: pulse.Scope, family: u64, record: u64, nonce: str, expires: i64) -> str {
+    http.Cookie.sign(key, "op/${who.tenant}/${who.principal}/${who.route}/${family}/${record}/${nonce}/${expires}")
+}
+
+pub fn deadline(key: [u8], who: pulse.Scope, family: u64, record: u64, token: str) -> Option<i64> {
+    if token == "" || token.len > 512 { return .None }
+    let payload = http.Cookie.verify(key, token) ?? return .None
+    let parts = payload.split("/")
+    if parts.len() != 8 || parts[6] == "" { return .None }
+    let end = std.num.parse_i64(parts[7]) ?? return .None
+    if issue(key,who,family,record,parts[6],end) != token { return .None }
+    .Some(end)
+}

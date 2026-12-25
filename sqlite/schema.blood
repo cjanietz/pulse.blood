@@ -1,0 +1,45 @@
+namespace pulse_sqlite
+
+fn schema_version(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let objects = db.query("SELECT name FROM sqlite_schema WHERE sql IS NOT NULL")?
+    if objects.rows.len() == 0 { return 0 }
+    let rows = db.query("SELECT version FROM pulse_schema")?
+    if rows.rows.len() != 1 { fail .Corrupt }
+    let .Int(n) = rows.rows[0].vals[0] else { fail .Corrupt }
+    if n < 1 || n > 2 { fail .Usage }
+    n
+}
+
+// Called under the migration transaction. A second opener observes either
+// the previous complete schema or the new one and never reseeds existing data.
+fn upgrade(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let v = schema_version(mut db)?
+    if v == 0 {
+        let _ = db.exec("CREATE TABLE pulse_schema(version INTEGER NOT NULL); INSERT INTO pulse_schema VALUES(1); CREATE TABLE resources(tenant TEXT, resource TEXT, model TEXT NOT NULL, PRIMARY KEY(tenant,resource)); CREATE TABLE receipts(token TEXT PRIMARY KEY, actor TEXT NOT NULL, inputs TEXT NOT NULL, expires INTEGER NOT NULL, record TEXT NOT NULL, version TEXT NOT NULL, changed INTEGER NOT NULL); CREATE TABLE bounds(high INTEGER NOT NULL, floor INTEGER NOT NULL); INSERT INTO bounds VALUES(0,0); CREATE TABLE feed(pos INTEGER PRIMARY KEY, tenant TEXT NOT NULL, topic TEXT NOT NULL, version TEXT NOT NULL)")?
+    }
+    if v < 2 {
+        let _ = db.exec("CREATE INDEX pulse_expiry ON receipts(expires); CREATE TABLE sessions(id TEXT PRIMARY KEY, principal TEXT NOT NULL, tenant TEXT NOT NULL, editable INTEGER NOT NULL, idle INTEGER NOT NULL, deadline INTEGER NOT NULL); UPDATE pulse_schema SET version=2")?
+    }
+}
+
+pub fn migrate(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if schema_version(mut db)? == 2 { return }
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    errdefer { let _rollback = try db.exec("ROLLBACK") }
+    upgrade(mut db)?
+    let _ = db.exec("COMMIT")?
+}
+
+fn num(v: u64) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text("${v}") }
+fn text(v: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(v) }
+
+pub fn load(mut db: bsqlite.Database, tenant: u64, resource: u64) -> Option<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT model FROM resources WHERE tenant=? AND resource=?", [num(tenant),num(resource)])?
+    if rows.rows.len() == 0 { return .None }
+    let .Some(s) = rows.rows[0].vals[0].as_str() else { fail .Corrupt }
+    .Some(s.clone())
+}
+
+pub fn save(mut db: bsqlite.Database, tenant: u64, resource: u64, model: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("INSERT OR REPLACE INTO resources VALUES(?,?,?)", [num(tenant),num(resource),text(model)])?
+}
