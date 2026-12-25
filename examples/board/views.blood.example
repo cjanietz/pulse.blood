@@ -1,0 +1,80 @@
+namespace client
+
+fn nav(mut h: html_dsl.Builder, href: str, label: str) {
+    h.link(.{ href: href.clone(), attrs: html_dsl.Attrs.new().data("pulse-nav", "1") }, label)
+}
+
+fn view(mut batch: pulse.Batch<Topic>, ctx: pulse_http.Context, board: Board) {
+    let .Ok(bindings) = actions() else { return }
+    let query = parse(ctx.query) ?? return
+    let list = project(board, query)
+    let base = ctx.path.clone()
+    let action = "${base}/action"
+    let edit = writable(ctx.scope)
+    let id = ctx.scope.route
+    batch.region(1, 8192) { v =>
+        v.render { h =>
+            h.h1("Board ${id}")
+            h.form(.{ method: .Some(.Get), action: .Some(base.clone()), attrs: html_dsl.Attrs.new().data("pulse-search", "1") }) { f =>
+                if query.edit != 0 { f.input("selection", .Hidden, .{ name: .Some("edit"), value: .Some("${query.edit}") }) }
+                f.label("search", "Search tasks")
+                f.input("search", .Text, .{ name: .Some("q"), value: .Some(query.q.clone()) })
+                f.button("Search", .{ kind: .Some(.Submit) })
+            }
+        }
+    }
+    batch.region(2, 16384) { v =>
+        v.watch(.Board { id })
+        v.render { h =>
+            h.h2("Tasks", html_dsl.Attrs.id("results").tabindex(-1).data("pulse-canonical", url(base, query, list.page, query.edit)))
+            if list.rows.len() == 0 { h.p("No matching tasks", html_dsl.Attrs.new().role("status")) }
+        }
+        for t in list.rows {
+            v.render { h =>
+                h.h3(t.title, html_dsl.Attrs.id("task-${t.id}"))
+                if t.done { h.p("Completed") }
+                if edit { nav(mut h, url(base, query, list.page, t.id), "Edit") }
+            }
+            if edit {
+                v.form(bindings, .{ key: t.id, action: action.clone(), csrf: ctx.csrf.clone(), id: .Some(t.id), version: .Some(t.version),
+                    choices: [.{ event: if t.done { "reopen" } else { "complete" }, label: if t.done { "Reopen" } else { "Complete" } },
+                              .{ event: "delete", label: "Delete" }] })
+            }
+        }
+        v.render { h =>
+            h.p("Page ${list.page} of ${list.last}")
+            if list.page > 1 { nav(mut h, url(base, query, list.page - 1, query.edit), "Previous") }
+            if list.page < list.last { nav(mut h, url(base, query, list.page + 1, query.edit), "Next") }
+        }
+    }
+    batch.region(3, 4096) { v =>
+        v.watch(.Board { id })
+        v.status("${list.done} of ${list.total} complete")
+    }
+    let create = pulse.feedback(ctx.errors, .{ root: 4, form: 1 })
+    let rename = pulse.feedback(ctx.errors, .{ root: 5, form: query.edit, record: query.edit })
+    let notice = pulse.feedback(ctx.errors, .{ root: 6, form: 1 })
+    batch.region(4, 16384) { v =>
+        if edit {
+            v.form(bindings, .{ key: 1, protect: true, feedback_request: create.request.clone(), action: action.clone(), csrf: ctx.csrf.clone(),
+                choices: [.{ event: "create", label: "Add" }],
+                fields: [.{ name: "title", label: "New task", value: create.draft.clone(), error: create.error.clone() }] })
+        }
+    }
+    batch.region(5, 16384) { v =>
+        if edit && query.edit != 0 {
+            v.watch(.Task { board: id, id: query.edit })
+            if list.selected is .Some(t) {
+                v.render { h => h.p("Current title: ${t.title}") }
+                v.form(bindings, .{ key: t.id, action: action.clone(), csrf: ctx.csrf.clone(), id: .Some(t.id), version: .Some(rename.base ?? t.version),
+                    protect: true, feedback_request: rename.request.clone(), latest: t.title.clone(), current: .Some(t.version),
+                    choices: [.{ event: "rename", label: "Save" }],
+                    fields: [.{ name: "title", label: "Edit title", value: if rename.error == "" { t.title.clone() } else { rename.draft.clone() }, error: rename.error.clone() }] })
+            } else {
+                v.render { h => h.p("Task deleted.", html_dsl.Attrs.new().role("status").data("pulse-removed", "${query.edit}")) }
+                if rename.error != "" { v.status(rename.draft) }
+            }
+        }
+    }
+    batch.region(6, 4096) { v => v.status(notice.error) }
+}

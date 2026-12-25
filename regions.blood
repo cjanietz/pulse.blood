@@ -5,6 +5,7 @@ pub enum RenderFailure {
     Stale
     Invalid
     Duplicate
+    WatchLimit
     Html(html_dsl.LimitedError)
     Resync
 }
@@ -31,11 +32,13 @@ pub struct View<T: Copy + Eq> {
     priv page: Mount
     priv topics: Vec<T> = []
     priv ids: Vec<str> = []
+    priv watch_limit: u64 = 18446744073709551615u64
     priv failure: Option<RenderFailure> = .None
 }
 
 pub fn View.watch<T: Copy + Eq>(mut v: View<T>, topic: T) {
     for old in v.topics { if old == topic { return } }
+    if v.topics.len() >= v.watch_limit { v.failure = .Some(.WatchLimit); return }
     v.topics.push(topic.clone())
 }
 
@@ -50,9 +53,12 @@ pub fn View.claim<T: Copy + Eq>(mut v: View<T>, id: str) {
 
 pub struct Batch<T: Copy + Eq> {
     priv page: Mount
+    priv started: Option<u64> = .None
     priv base: u64
     priv only: Option<u64>
+    priv selected: Vec<u64> = []
     priv staged: Vec<Region<T>> = []
+    priv watch_limit: u64 = 18446744073709551615u64
     priv failure: Option<RenderFailure> = .None
 }
 
@@ -60,8 +66,19 @@ pub fn Screen.begin<T: Copy + Eq>(s: Screen<T>, only: Option<u64> = .None) -> Ba
     Batch { page: s.page, base: s.epoch, only }
 }
 
+// A selective live refresh renders all requested roots in one view call.
+pub fn Batch.select<T: Copy + Eq>(mut b: Batch<T>, keys: [u64]) {
+    for k in keys { b.selected.push(k) }
+}
+
+fn includes(keys: Vec<u64>, key: u64) -> bool {
+    for k in keys { if k == key { return true } }
+    false
+}
+
 pub fn Batch.region<T: Copy + Eq>(mut b: Batch<T>, key: u64, limit: u64,
     body: (mut View<T>) -> ()) {
+    if b.selected.len() > 0 && !includes(b.selected, key) { return }
     if b.only is .Some(selected) && selected != key { return }
     if b.failure is .Some(_) { return }
     for r in b.staged {
@@ -69,7 +86,7 @@ pub fn Batch.region<T: Copy + Eq>(mut b: Batch<T>, key: u64, limit: u64,
     }
     if b.base == 18446744073709551615u64 { b.failure = .Some(.Stale); return }
     let revision = b.base + 1
-    let ctx: View<T> = View { key, page: b.page, writer: html_dsl.LimitedBuilder.new(.{ max_output_bytes: limit }) }
+    let ctx: View<T> = View { key, watch_limit: b.watch_limit, page: b.page, writer: html_dsl.LimitedBuilder.new(.{ max_output_bytes: limit }) }
     let root = "pulse-${key}"
     ctx.claim(root)
     body(mut ctx)
@@ -114,6 +131,26 @@ fn finish_batch<T: Copy + Eq>(mut s: Screen<T>, move batch: Batch<T>, document: 
     let ids = Set.new<str>()
     for r in batch.staged {
         for id in r.ids { if !ids.insert(id.clone()) { return .Err(.Duplicate) } }
+    }
+    if batch.selected.len() > 0 {
+        if batch.selected.len() != batch.staged.len() { return .Err(.Invalid) }
+        let matched = 0u64
+        for other in s.regions {
+            if includes(batch.selected, other.key) { matched += 1; continue }
+            for id in other.ids { if !ids.insert(id.clone()) { return .Err(.Duplicate) } }
+        }
+        if matched != batch.staged.len() { return .Err(.Invalid) }
+        let .Some(limit) = document else { return .Err(.Invalid) }
+        let .Ok(html) = fragment(limit) { h =>
+            for root in batch.staged { h.insert(root.html) }
+        } else { return .Err(.Invalid) }
+        for root in batch.staged {
+            for i in 0..s.regions.len() {
+                if s.regions[i].key == root.key { s.regions[i] = root.clone(); break }
+            }
+        }
+        s.epoch += 1
+        return .Ok(move html)
     }
     if document is .Some(limit) {
         let doc = html_dsl.document_limited(.{ max_output_bytes: limit }) { h =>

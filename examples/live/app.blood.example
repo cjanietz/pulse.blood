@@ -47,6 +47,7 @@ fn view(mut batch: pulse.Batch<u64>, ctx: pulse_http.Context, model: Model) {
     let version = model.version
     if !task {
         batch.region(1, 16384) { v =>
+            v.watch(ctx.scope.route)
             v.render { h => h.h1("The last seat") }
             if ctx.error != "" { v.status(ctx.error) }
             let free = model.owner == 0
@@ -61,6 +62,7 @@ fn view(mut batch: pulse.Batch<u64>, ctx: pulse_http.Context, model: Model) {
         return
     }
     batch.region(1, 16384) { v =>
+        v.watch(ctx.scope.route)
         v.render { h =>
             h.h1(if model.title == "" { "Deleted" } else { model.title.clone() })
             if model.done { h.p("Completed") }
@@ -69,6 +71,7 @@ fn view(mut batch: pulse.Batch<u64>, ctx: pulse_http.Context, model: Model) {
             choices: [.{ event: "complete", label: "Complete" }, .{ event: "delete", label: "Delete" }] })
     }
     batch.region(2, 16384) { v =>
+        v.watch(ctx.scope.route)
         v.form(bindings, .{ key: 2, action: action.clone(), csrf: ctx.csrf.clone(), version: .Some(version),
             choices: [.{ event: "rename", label: "Rename" }],
             fields: [.{ name: "title", label: "Title", value: if ctx.error == "" { model.title.clone() } else { ctx.draft.clone() }, error: ctx.error.clone() }] })

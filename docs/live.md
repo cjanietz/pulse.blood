@@ -54,12 +54,11 @@ regions. A stale Last-Event-ID cannot suppress any of them.
 
 One synchronous reactor owns the in-memory model. Register before reading.
 Check the application version around each render and retry a changing
-read up to three attempts. A later commit marks matching tenant and route
-entries dirty. Provide a distinct route ID per resource and an access
-predicate checked again before each push. Native and enhanced commits
-share this bounded scan. Pass the optional feedback region key to `Hub.outcome`
-to refresh just that region on validation. A pending shared change still
-refreshes the whole view. Validation stays local. The transport delivers
+read up to three attempts. A later commit publishes the verified tenant and
+[typed resource topics](topics.md). Both native and enhanced writes go
+through Hub.complete. Register watches in each shared region. A private
+validation can select its own feedback key without changing the others.
+The transport delivers
 complete display state and can skip intermediate revisions. A failed
 refresh, revoked permission or queue failure closes the connection.
 The client checks authorization before resuming. No cross-process delivery

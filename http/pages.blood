@@ -1,38 +1,44 @@
 namespace pulse_http
 
-pub struct Page {
+pub struct Page<T: Copy + Eq> {
     mount: pulse.Mount
     scope: pulse.Scope
     path: str
+    query: str = ""
     csrf: str
-    screen: pulse.Screen<u64>
+    screen: pulse.Screen<T>
     keys: Vec<u64>
     stream: Option<Attachment> = .None
 }
 
-pub struct Hub {
+pub struct Hub<T: Copy + Eq> {
+    index: pulse.Registry<T>
     pages: pulse.Pages
-    slots: Vec<Page> = []
+    slots: Vec<Page<T>> = []
     priv serial: u64 = 0
     max_streams: u64 = 64
     priv retired: Vec<http.ConnId> = []
 }
 
-pub fn Hub.open(mut h: Hub, who: pulse.Scope, now: u64, path: str, token: str, keys: Vec<u64>) -> Option<u64> {
+pub fn Hub.expire<T: Copy + Eq>(mut h: Hub<T>, now: u64) {
     let i = h.slots.len()
     while i > 0 {
         i -= 1
         let p = h.slots[i]
-        if !h.pages.live(p.mount, p.scope, now) { let _old = try h.slots.remove(i) }
+        if !h.pages.live(p.mount, p.scope, now) { h.discard(i) }
     }
+}
+
+pub fn Hub.open<T: Copy + Eq>(mut h: Hub<T>, who: pulse.Scope, now: u64, path: str, token: str, keys: Vec<u64>, query: str = "") -> Option<u64> {
+    h.expire(now)
     h.serial += 1
     let .Ok(m) = h.pages.mount(h.serial, who, true, now) { _ => } else { return .None }
-    h.slots.push(Page { mount: m, scope: who, path: path.clone(), csrf: token.clone(),
-        screen: pulse.screen<u64>(m), keys: keys.clone() })
+    h.slots.push(Page { mount: m, scope: who, path: path.clone(), query: query.clone(), csrf: token.clone(),
+        screen: pulse.screen<T>(m), keys: keys.clone() })
     .Some(h.slots.len() - 1)
 }
 
-pub fn Hub.lookup(h: Hub, wire: str, who: pulse.Scope, now: u64) -> Result<u64,u16> {
+pub fn Hub.lookup<T: Copy + Eq>(h: Hub<T>, wire: str, who: pulse.Scope, now: u64) -> Result<u64,u16> {
     for i in 0..h.slots.len() {
         let p = h.slots[i]
         if p.mount.wire() != wire { continue }
@@ -47,31 +53,56 @@ pub fn Hub.lookup(h: Hub, wire: str, who: pulse.Scope, now: u64) -> Result<u64,u
 pub struct Context {
     scope: pulse.Scope
     path: str
+    query: str = ""
     csrf: str
+    errors: Vec<pulse.Feedback> = []
     draft: str
     error: str
 }
 
-pub fn Hub.draw(mut h: Hub, i: u64, now: u64, view: (mut pulse.Batch<u64>, Context) -> (), only: Option<u64> = .None) -> Option<html_dsl.Html> {
-    let p = h.slots[i]
-    let ctx = h.pages.view(p.mount, p.scope, now) { draft, error =>
-        Context { scope: p.scope, path: p.path.clone(), csrf: p.csrf.clone(), draft: draft.clone(), error: error.clone() }
-    } ?? return .None
-    let batch = p.screen.begin(only)
-    let document: Option<u64> = if only is .None { .Some(65536) } else { .None }
-    view(mut batch, ctx)
-    let .Ok(doc) = h.slots[i].screen.install(h.pages, ctx.scope, now, move batch, document) else { return .None }
-    .Some(move doc)
+pub fn Hub.draw<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, view: (mut pulse.Batch<T>, move Context) -> (), only: Option<u64> = .None) -> Option<html_dsl.Html> {
+    h.refresh(i, now, view, only, [], { _ => 0 }, { _ => true })
 }
 
-pub fn Hub.discard(mut h: Hub, i: u64) {
+fn Hub.refresh<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, view: (mut pulse.Batch<T>, move Context) -> (),
+    only: Option<u64>, selected: [u64], version: (pulse.Scope) -> u64, allowed: (pulse.Scope) -> bool) -> Option<html_dsl.Html> {
+    for _attempt in 0..3 {
+        let p = h.slots[i]
+        let scope = p.scope
+        if _attempt > 0 && !allowed(scope) { return .None }
+        let batch = h.index.begin(p.screen, only)
+        batch.select(selected)
+        let before = version(scope)
+        let errors = h.pages.feedback(p.mount, p.scope, now) ?? return .None
+        let legacy = pulse.feedback(errors, pulse.Editor {})
+        let ctx = Context { scope, errors: move errors, path: p.path.clone(), query: p.query.clone(), csrf: p.csrf.clone(),
+            draft: legacy.draft.clone(), error: legacy.error.clone() }
+        let document: Option<u64> = if only is .None { .Some(65536) } else { .None }
+        view(mut batch, move ctx)
+        if before != version(scope) { continue }
+        if h.slots[i].stream is .Some(_) {
+            match h.index.install(mut h.slots[i].screen, h.pages, scope, now, move batch, document) {
+                .Ok(html) => { return .Some(html.clone()) }
+                .Err(.Stale) => { continue }
+                .Err(_) => { return .None }
+            }
+        }
+        let .Ok(doc) = h.slots[i].screen.install(h.pages, scope, now, move batch, document) else { return .None }
+        return .Some(move doc)
+    }
+    .None
+}
+
+pub fn Hub.discard<T: Copy + Eq>(mut h: Hub<T>, i: u64) {
     let page = h.slots.remove(i) ?? return
+    h.index.retire(page.mount)
+    if page.stream is .Some(old) { h.retired.push(old.socket) }
     let _removed = h.pages.unmount(page.mount)
 }
 
 pub struct Command { index: u64, fields: Vec<pulse.Field> }
 
-pub fn Hub.command(h: Hub, policy: Policy, key: [u8], who: pulse.Scope, now: u64, req: http.WireRequest, rx: [u8]) -> Result<Command,u16> {
+pub fn Hub.command<T: Copy + Eq>(h: Hub<T>, policy: Policy, key: [u8], who: pulse.Scope, now: u64, req: http.WireRequest, rx: [u8]) -> Result<Command,u16> {
     let media = header(rx, req.head, "Content-Type") ?? return .Err(400)
     let origin = header(rx, req.head, "Origin") ?? return .Err(403)
     let start = req.body.off.to_u64()
@@ -100,4 +131,14 @@ pub fn native(status: pulse.Status, destination: str, routes: [Route], render: (
         .Failure | .Reconcile => failure()
     }
 }
-pub fn Hub.new(pages: pulse.Pages) -> Hub { Hub { pages: pages.clone() } }
+pub fn Hub.new(pages: pulse.Pages) -> Hub<u64> { Hub { pages: pages.clone(), index: pulse.registry<u64>() } }
+
+pub fn typed_hub<T: Copy + Eq>(pages: pulse.Pages) -> Hub<T> { Hub { pages: pages.clone(), index: pulse.registry<T>() } }
+
+// Slot indices are valid only until the next removal.
+pub fn Hub.position<T: Copy + Eq>(h: Hub<T>, mount: pulse.Mount) -> Option<u64> {
+    for i in 0..h.slots.len() {
+        if h.slots[i].mount == mount { return .Some(i) }
+    }
+    .None
+}

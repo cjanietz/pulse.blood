@@ -1,0 +1,229 @@
+namespace pulse
+
+test "indexed membership" {
+    let pages = Pages.new(1, 10, 5)
+    let a = test_viewer()
+    let .Ok(m) = pages.mount(1, a, true, 0) { _ => } else { assert false; return }
+    let sc = screen<u64>(m)
+    let index = registry<u64>()
+    let list = Target { mount: m, key: 1 }
+    let first = index.begin(sc)
+    first.region(1, 500) { v => v.watch(1); v.watch(2) }
+    first.region(2, 500) { v => v.watch(1) }
+    assert index.install(mut sc, pages, a, 0, move first, .Some(2000)) is .Ok(_)
+    assert index.len() == 3 && index.targets(a, 1).len() == 2
+    let edit = index.begin(sc)
+    edit.region(1, 500) { v => v.watch(2); v.watch(2); v.watch(3) }
+    assert index.install(mut sc, pages, a, 0, move edit) is .Ok(_)
+    assert index.watches(list).len() == 2 && index.targets(a, 1).len() == 1
+    assert index.targets(a, 1)[0].key == 2
+    assert index.targets(a, 2)[0] == list && index.targets(a, 3)[0] == list
+    let clear = index.begin(sc)
+    clear.region(1, 500) { _ => }
+    assert index.install(mut sc, pages, a, 0, move clear) is .Ok(_)
+    assert index.len() == 1 && index.watches(list).len() == 0
+    let full = index.begin(sc)
+    full.region(1, 500) { v => v.watch(4) }
+    assert index.install(mut sc, pages, a, 0, move full, .Some(2000)) is .Ok(_)
+    assert index.len() == 1 && index.targets(a, 1).len() == 0
+    assert index.targets(a, 4)[0] == list
+}
+
+test "indexed rejection" {
+    let pages = Pages.new(1, 10, 5)
+    let a = test_viewer()
+    let .Ok(m) = pages.mount(1, a, true, 0) { _ => } else { assert false; return }
+    let sc = screen<u64>(m)
+    let index = registry<u64>()
+    let target = Target { mount: m, key: 1 }
+    let late = index.begin(sc)
+    late.region(1, 500) { v => v.watch(99) }
+    let first = index.begin(sc)
+    first.region(1, 500) { v => v.watch(1) }
+    first.region(2, 500) { v => v.claim("taken") }
+    assert index.install(mut sc, pages, a, 0, move first, .Some(2000)) is .Ok(_)
+    let .Some(before) = sc.snapshot(pages, a, 0, 1) else { assert false; return }
+    assert index.install(mut sc, pages, a, 0, move late) is .Err(.Stale)
+    for trial in 0..3 {
+        let b = index.begin(sc)
+        b.region(1, 500) { v => v.watch(99); v.claim("taken") }
+        let doc: Option<u64> = if trial == 1 { .Some(1) } else { .None }
+        let result = index.install(mut sc, pages, a, if trial == 2 { 10 } else { 0 }, move b, doc)
+        if trial == 0 { assert result is .Err(.Duplicate) }
+        if trial == 1 { assert result is .Err(.Html(_)) }
+        if trial == 2 { assert result is .Err(.Stale) }
+        assert index.len() == 1 && index.targets(a, 99).len() == 0
+        assert index.targets(a, 1)[0] == target && index.watches(target)[0] == 1
+        assert sc.regions[0].html.read() == before.html.read() && sc.regions[0].revision == before.revision
+    }
+}
+
+test "indexed limits" {
+    let pages = Pages.new(2, 10, 5)
+    let a = test_viewer()
+    let .Ok(m) = pages.mount(1, a, true, 0) { _ => } else { assert false; return }
+    let .Ok(other) = pages.mount(2, a, true, 0) { _ => } else { assert false; return }
+    let sc = screen<u64>(m)
+    let second = screen<u64>(other)
+    let index = registry<u64>(.{ per_region: 2, per_mount: 3, total: 4 })
+    let start = index.begin(sc)
+    start.region(1, 200) { v => v.watch(1); v.watch(1); v.watch(2) }
+    start.region(2, 200) { v => v.watch(1) }
+    assert index.install(mut sc, pages, a, 0, move start, .Some(2000)) is .Ok(_)
+    let many = index.begin(sc)
+    many.region(1, 200) { v => v.watch(1); v.watch(2); v.watch(3) }
+    assert many.failure is .Some(.WatchLimit)
+    assert index.install(mut sc, pages, a, 0, move many) is .Err(.WatchLimit)
+    let extra = index.begin(sc)
+    extra.region(3, 200) { v => v.watch(3) }
+    assert index.install(mut sc, pages, a, 0, move extra) is .Err(.WatchLimit)
+    let last = index.begin(second)
+    last.region(1, 200) { v => v.watch(1) }
+    assert index.install(mut second, pages, a, 0, move last) is .Ok(_)
+    let over = index.begin(second)
+    over.region(1, 200) { v => v.watch(1); v.watch(2) }
+    assert index.install(mut second, pages, a, 0, over.clone()) is .Err(.WatchLimit)
+    assert index.len() == 4 && index.targets(a, 1).len() == 3
+    index.retire(m)
+    assert index.install(mut second, pages, a, 0, move over) is .Ok(_)
+    assert index.len() == 2
+}
+
+test "indexed commits" {
+    let a = test_viewer()
+    let index = registry<u64>()
+    for status in [Status.Unchanged, Status.Validation, Status.Conflict, Status.Denied,
+        Status.Redirect, Status.Failure, Status.Reconcile, Status.Inactive] {
+        index.committed(a, Outcome { status, topics: [1] })
+        assert index.sequence() == 0
+    }
+    index.committed(a, Outcome { status: .Committed, topics: [1, 1, 2] })
+    assert index.sequence() == 2
+}
+
+test "indexed fairness" {
+    let a = test_viewer()
+    let pages = Pages.new(5, 10, 5)
+    let r = registry<u64>()
+    for id in 1..6 {
+        let .Ok(m) = pages.mount(id, a, true, 0) { _ => } else { assert false; return }
+        let sc = screen<u64>(m)
+        let b = r.begin(sc)
+        b.region(1, 200) { v =>
+            if id == 5 { v.watch(2) } else { v.watch(1) }
+            if id == 1 { v.watch(3) }
+        }
+        assert r.install(mut sc, pages, a, 0, move b) is .Ok(_)
+    }
+    publish_key(mut r, a.tenant, 1)
+    publish_key(mut r, a.tenant, 2)
+    assert r.advance(1) == 1
+    publish_key(mut r, a.tenant, 1)
+    assert r.advance(1) == 1
+    assert r.pending.len() == 2 && r.pending[1].mount.id() == 5
+    publish_key(mut r, a.tenant, 3)
+    assert r.advance(10) == 5
+    assert r.pending.len() == 5
+    for _i in 0..5 { assert r.next_target() is .Some(_) }
+    assert !r.busy()
+}
+
+test "indexed gaps" {
+    let a = test_viewer()
+    let pages = Pages.new(1, 10, 5)
+    let .Ok(m) = pages.mount(1, a, true, 0) { _ => } else { assert false; return }
+    let sc = screen<u64>(m)
+    let r = registry<u64>(.{ history: 2 })
+    for trial in 0..3 {
+        let topic = trial + 1
+        let b = r.begin(sc)
+        b.region(1, 200) { v => v.watch(topic) }
+        publish_key(mut r, a.tenant, topic)
+        if trial == 2 {
+            publish_key(mut r, a.tenant, 99)
+            publish_key(mut r, a.tenant, 99)
+        }
+        assert r.install(mut sc, pages, a, 0, move b) is .Err(.Stale)
+        assert r.targets(a, topic).len() == 0
+        let retry = r.begin(sc)
+        retry.region(1, 200) { v => v.watch(topic); v.render { h => h.p("fresh") } }
+        assert r.install(mut sc, pages, a, 0, move retry) is .Ok(_)
+        assert r.targets(a, topic).len() == 1 && sc.regions[0].html.read().contains("fresh")
+    }
+    let switch = r.begin(sc)
+    switch.region(1, 200) { v => v.watch(4) }
+    publish_key(mut r, a.tenant, 3)
+    assert r.install(mut sc, pages, a, 0, move switch) is .Err(.Stale)
+}
+
+test "indexed sibling retry" {
+    let a = test_viewer()
+    let pages = Pages.new(1, 10, 5)
+    let .Ok(m) = pages.mount(1, a, true, 0) { _ => } else { assert false; return }
+    let sc = screen<u64>(m)
+    let index = registry<u64>()
+    let late = index.begin(sc)
+    late.region(1, 200) { v => v.watch(1) }
+    let notice = index.begin(sc)
+    notice.region(2, 200) { v => v.render { h => h.p("private") } }
+    assert index.install(mut sc, pages, a, 0, move notice) is .Ok(_)
+    assert index.install(mut sc, pages, a, 0, move late) is .Err(.Stale)
+    let fresh = index.begin(sc)
+    fresh.region(1, 200) { v => v.watch(2); v.render { h => h.p("current") } }
+    assert index.install(mut sc, pages, a, 0, move fresh) is .Ok(_)
+    assert index.targets(a, 1).len() == 0 && index.targets(a, 2).len() == 1
+    assert sc.regions[0].html.read().contains("private") && sc.regions[0].revision == 1
+    assert sc.regions[1].html.read().contains("current") && sc.regions[1].revision == 2
+}
+
+test "indexed overflow" {
+    let a = test_viewer()
+    let pages = Pages.new(2, 10, 5)
+    let r = registry<u64>(.{ pending: 1 })
+    for id in 1..3 {
+        let .Ok(m) = pages.mount(id, a, true, 0) { _ => } else { assert false; return }
+        let sc = screen<u64>(m)
+        let b = r.begin(sc)
+        b.region(1, 200) { v => v.watch(1) }
+        assert r.install(mut sc, pages, a, 0, move b) is .Ok(_)
+    }
+    for _i in 0..5 {
+        publish_key(mut r, a.tenant, 1)
+        assert r.advance(2) == 2
+    }
+    assert r.pending.len() == 1 && r.overflow.len() == 1
+    let .Some(slow) = r.next_overflow() else { assert false; return }
+    assert slow.id() == 2
+    r.retire(slow)
+    let .Some(next) = r.next_target() else { assert false; return }
+    assert next.mount.id() == 1 && !r.busy()
+    publish_key(mut r, a.tenant, 1)
+    assert r.advance(1) == 1
+    r.retire(next.mount)
+    assert !r.busy() && r.len() == 0
+}
+
+test "indexed continuation" {
+    let a = test_viewer()
+    let pages = Pages.new(4, 10, 5)
+    let r = registry<u64>()
+    for id in 1..5 {
+        let .Ok(m) = pages.mount(id, a, true, 0) { _ => } else { assert false; return }
+        let sc = screen<u64>(m)
+        let b = r.begin(sc)
+        b.region(1, 200) { v => v.watch(1) }
+        assert r.install(mut sc, pages, a, 0, move b) is .Ok(_)
+        if id == 3 {
+            publish_key(mut r, a.tenant, 1)
+            assert r.advance(1) == 1
+            let .Some(first) = r.next_target() else { assert false; return }
+            assert first.mount.id() == 1
+            publish_key(mut r, a.tenant, 1)
+            assert r.advance(1) == 1
+        }
+    }
+    // A new subscriber must not consume the last visit owed to the first one.
+    assert r.advance(10) == 2
+    assert r.pending[0].mount.id() == 2 && r.pending[1].mount.id() == 3
+    assert r.pending[2].mount.id() == 1
+}

@@ -23,7 +23,7 @@ test "stream budgets" {
 
 fn fixed(_scope: pulse.Scope) -> u64 { 1 }
 fn ok(_scope: pulse.Scope) -> bool { true }
-fn sample(mut b: pulse.Batch<u64>, _ctx: pulse_http.Context) {
+fn sample(mut b: pulse.Batch<u64>, move _ctx: pulse_http.Context) {
     b.region(1, 200) { v => v.render { h => h.p("active") } }
 }
 
@@ -63,7 +63,7 @@ test "attachment lifecycle" {
     let checks = 0u64
     let denied = h.frames(i, 11, { _ => checks += 1; checks == 1 }, fixed, sample)
     assert denied is .None && checks == 2
-    assert h.frames(i, 11, ok, fixed) { _, _ => } is .None
+    assert h.frames(i, 11, ok, fixed) { _, move _ => } is .None
     assert h.frames(i, 11, ok, fixed, sample) is .Some(_)
     for _i in 0..17 { let _reply = h.outcome(i, .Validation, "req", "", routes) }
     assert h.frames(i, 12, ok, fixed, sample) is .None
@@ -88,4 +88,205 @@ test "attachment lifecycle" {
         let .Some(reply) = h.outcome(j, status, "req", "", routes) else { assert false; return }
         assert reply.status == (if status == .Denied { 403 } else { 500 })
     }
+}
+
+@derive(Copy, Eq)
+enum Resource { Board(u64), Seat(u64) }
+
+test "typed hub" {
+    let h = pulse_http.typed_hub<Resource>(pulse.Pages.new(3, 10, 5))
+    let a = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
+    let i = h.open(a, 0, "/old", "first", [1]) ?? 99
+    let j = h.open(a, 0, "/board", "second", [1]) ?? 99
+    let old = h.slots[i].mount
+    let keep = h.slots[j].mount
+    h.discard(i)
+    assert h.position(old) is .None
+    let slot = h.position(keep) ?? 99
+    assert slot == 0
+    assert h.draw(slot, 1) { b, move _ =>
+        b.region(1, 200) { v => v.watch(Resource.Board(7)) }
+    } is .Some(_)
+    let .Some(r) = h.slots[slot].screen.snapshot(h.pages, a, 1, 1) else { assert false; return }
+    assert r.watches[0] == Resource.Board(7)
+}
+
+test "indexed teardown" {
+    let h = pulse_http.Hub.new(pulse.Pages.new(3, 10, 5))
+    let a = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
+    let old = http.ConnId { slot: 1, gen: 1 }
+    let current = http.ConnId { slot: 1, gen: 2 }
+    for trial in 0..3 {
+        let i = h.open(a, 0, "/board", "token", [1]) ?? 99
+        let m = h.slots[i].mount
+        assert h.join(i, old, 1)
+        assert h.draw(i, 1) { b, move _ => b.region(1, 200) { v => v.watch(7) } } is .Some(_)
+        assert h.index.len() == 1
+        assert h.join(i, current, 2)
+        assert h.index.len() == 0
+        assert h.draw(i, 2) { b, move _ => b.region(1, 200) { v => v.watch(7) } } is .Some(_)
+        h.closed(old, 3)
+        assert h.index.len() == 1
+        if trial == 0 {
+            h.closed(current, 3)
+            assert h.index.len() == 0
+            h.expire(7)
+            assert h.slots.len() == 1
+        } else if trial == 1 { h.discard(i) }
+        else { assert h.pages.unmount(m) }
+        h.expire(8)
+        h.closed(current, 9)
+        assert h.index.len() == 0 && h.pages.len() == 0 && h.slots.len() == 0
+    }
+}
+
+test "indexed commits" {
+    let h = pulse_http.Hub.new(pulse.Pages.new(3, 10, 5))
+    let a = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
+    let i = h.open(a, 0, "/board", "token", [1]) ?? 99
+    assert h.join(i, http.ConnId { slot: 1, gen: 1 }, 1)
+    let result = pulse.Outcome<u64> { status: .Committed, topics: [7, 7] }
+    assert h.complete(i, result, "", "", []) is .None
+    assert h.index.sequence() == 1
+    assert h.complete(i, result, "req", "", []) is .Some(_)
+    assert h.index.sequence() == 2
+    assert h.complete(i, .{ status: .Validation }, "bad", "", []) is .Some(_)
+    assert h.index.sequence() == 2
+}
+
+fn board_view(mut b: pulse.Batch<Resource>, move ctx: pulse_http.Context) {
+    let board = if ctx.scope.route == 80 { 8u64 } else { 7u64 }
+    b.region(1, 500) { v =>
+        v.watch(Resource.Board(board))
+        v.render { h =>
+            h.p(if ctx.scope.principal == 1 { "Edit" } else { "Read" })
+            h.p(ctx.csrf)
+        }
+    }
+    b.region(2, 500) { v =>
+        v.watch(Resource.Board(board))
+        v.render { h => h.p("Total") }
+    }
+    b.region(3, 500) { v => v.status("Private") }
+}
+
+test "indexed audience" {
+    let h = pulse_http.typed_hub<Resource>(pulse.Pages.new(6, 50, 5))
+    let origin = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 70, build: 1 }
+    for j in 0..5 {
+        let a = origin
+        if j == 1 { a.route = 71; a.session = 2; a.principal = 2 }
+        if j == 2 { a.tenant = 2 }
+        if j == 3 { a.route = 80 }
+        let i = h.open(a, 1, "/board", "token-${j}", [1, 2, 3]) ?? 99
+        assert h.join(i, http.ConnId { slot: j.to_u32(), gen: 1 }, 1)
+        assert (h.frames(i, 1, ok, fixed, board_view) ?? []).len() == 4
+    }
+    let sender = h.slots[0].mount
+    for turn in 0..4 {
+        let now = if turn == 3 { 8u64 } else { turn+1 }
+        if turn == 1 { h.discard(1) }
+        if turn == 2 { h.closed(http.ConnId { slot: 4, gen: 1 }, 3) }
+        if turn == 3 { h.expire(8) }
+        let owner = h.position(sender) ?? 99
+        let result = pulse.Outcome<Resource> { status: .Committed, topics: [Resource.Board(7)] }
+        assert h.complete(owner, result, "", "", []) is .None
+        let visits = h.dispatch(100)
+        let expected = 0u64
+        for i in 0..h.slots.len() {
+            if h.slots[i].stream is .None { continue }
+            let scope = h.slots[i].scope
+            let count = 0u64
+            for key in h.slots[i].keys {
+                let .Some(r) = h.slots[i].screen.snapshot(h.pages, scope, now, key) else { assert false; return }
+                for topic in r.watches {
+                    if scope.tenant == 1 && topic == Resource.Board(7) { count += 1 }
+                }
+            }
+            expected += count
+            let calls = 0u64
+            let .Some(events) = h.frames(i, now, ok, fixed) { b, move ctx =>
+                calls += 1
+                board_view(mut b, move ctx)
+            } else { assert false; return }
+            assert events.len() == count
+            if count == 0 { assert calls == 0; continue }
+            assert count == 2 && calls == 1
+            assert events[0].data.contains("pulse-1") && events[1].data.contains("pulse-2")
+            assert events[0].data.contains(h.slots[i].csrf)
+            assert events[0].data.contains("Edit") == (scope.principal == 1)
+            assert !events[0].data.contains("Private")
+        }
+        assert visits == expected
+        if turn == 0 { assert visits == 6 }
+    }
+}
+
+test "indexed recovery" {
+    let a = pulse.Scope { session: 11, principal: 1, tenant: 1, route: 7, build: 1 }
+    let h = pulse_http.Hub.new(pulse.Pages.new(1, 50, 5))
+    let i = h.open(a, 0, "/board", "private-proof", [1]) ?? 99
+    let m = h.slots[i].mount
+    let record = 0u64
+    let writes = 0u64
+    let show = http.ConnId { slot: 1, gen: 1 }
+    assert h.join(i, show, 1)
+    assert h.delivery(i, 1, ok, fixed) { b, move _ =>
+        b.region(1, 500) { v => v.watch(7) }
+    } is .Some(_)
+    let change: pulse.Outcome<u64> = h.pages.update(m, a, 2, mut record, 1u64) { val, inc, _ =>
+        writes += 1
+        .Commit { model: val + inc, topics: [7] }
+    }
+    assert h.complete(i, change, "save", "", []) is .Some(_)
+    assert h.dispatch(8) == 1
+    assert h.delivery(i, 2, ok, fixed) { b, move _ =>
+        b.region(1, 1) { v => v.watch(7) }
+    } is .None
+    assert h.index.len() == 0 && h.slots[i].stream is .None
+    assert h.join(i, http.ConnId { slot: 2, gen: 1 }, 3)
+    let .Some(fresh) = h.delivery(i, 3, ok, fixed) { b, move _ =>
+        b.region(1, 500) { v => v.watch(7); v.render { x => x.p("Count ${record}") } }
+    } else { assert false; return }
+    assert writes == 1 && record == 1
+    assert fresh.len() == 2 && fresh[0].data.contains("Count 1") && fresh[1].kind == "ready"
+    for event in fresh { assert !event.data.contains("private-proof") }
+    assert h.complete(i, change, "pending", "", []) is .Some(_)
+    assert h.dispatch(8) == 1
+    let checks = 0u64
+    assert h.delivery(i, 4, { _ => checks += 1; checks == 1 }, fixed) { b, move ctx =>
+        b.region(1, 500) { v => v.watch(7); v.render { x => x.p(ctx.csrf) } }
+    } is .None
+    assert checks == 2 && h.index.len() == 0 && h.slots[i].stream is .None && !h.index.busy()
+    assert h.join(i, http.ConnId { slot: 3, gen: 1 }, 5)
+    let calls = 0u64
+    assert h.delivery(i, 5, { _ => false }, fixed) { _, move _ => calls += 1 } is .None
+    assert calls == 0 && h.slots[i].stream is .None
+}
+
+test "indexed producer" {
+    let h = pulse_http.typed_hub<Resource>(pulse.Pages.new(1, 50, 5))
+    let a = pulse.Scope { session: 11, principal: 2, tenant: 1, route: 71, build: 1 }
+    let i = h.open(a, 0, "/board", "proof", [1]) ?? 99
+    assert h.join(i, http.ConnId { slot: 1, gen: 1 }, 1)
+    let record = 1u64
+    let renders = 0u64
+    for version in [1u64, 3, 3, 2] {
+        if version == 3 && record == 1 { record = 3 }
+        if renders > 0 {
+            h.index.publish(.{ tenant: 1, topic: Resource.Board(7), version })
+            assert h.dispatch(2) == 1
+        }
+        let .Some(events) = h.delivery(i, 2, ok, { _ => record }) { b, move _ =>
+            renders += 1
+            b.region(1, 500) { v =>
+                v.watch(Resource.Board(7))
+                v.render { x => x.p("Count ${record}") }
+            }
+        } else { assert false; return }
+        assert events[0].kind == "snapshot"
+        if renders == 1 { assert events.len() == 2 && events[1].kind == "ready" }
+        else { assert events.len() == 1 && events[0].data.contains("Count 3") }
+    }
+    assert renders == 4 && record == 3
 }

@@ -21,14 +21,29 @@ pub struct Connection { priv page: Mount, priv serial: u64 }
 @derive(Copy, Eq)
 pub enum Refusal { Denied, Capacity, Duplicate, Invalid, Exhausted }
 
+@derive(Copy, Eq)
+pub struct Editor { root: u64 = 0, form: u64 = 0, record: u64 = 0 }
+
+pub struct Feedback {
+    editor: Editor
+    draft: str = ""
+    error: str = ""
+    request: str = ""
+    base: Option<u64> = .None
+}
+
+pub fn feedback(items: [Feedback], editor: Editor) -> Feedback {
+    for f in items { if f.editor == editor { return f.clone() } }
+    Feedback { editor }
+}
+
 struct Entry {
     page: Mount
     scope: Scope
     since: u64
     serial: u64 = 0
     attached: bool = false
-    draft: str = ""
-    error: str = ""
+    errors: Vec<Feedback> = []
 }
 
 pub struct Pages {
@@ -115,7 +130,13 @@ pub fn Pages.detach(mut p: Pages, token: Connection, now: u64) -> bool {
 
 pub fn Pages.view<V>(p: Pages, page: Mount, scope: Scope, now: u64, body: (str, str) -> V) -> Option<V> {
     let i = locate(p, page, scope, now) ?? return .None
-    .Some(body(p.entries[i].draft, p.entries[i].error))
+    let f = feedback(p.entries[i].errors, Editor {})
+    .Some(body(f.draft, f.error))
+}
+
+pub fn Pages.feedback(p: Pages, page: Mount, scope: Scope, now: u64) -> Option<Vec<Feedback>> {
+    let i = locate(p, page, scope, now) ?? return .None
+    .Some(p.entries[i].errors.clone())
 }
 
 pub fn Pages.new(capacity: u64, idle: u64, grace: u64) -> Pages {

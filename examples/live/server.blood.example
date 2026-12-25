@@ -2,7 +2,7 @@ namespace client
 
 struct Server {
     routes: Vec<pulse_http.Route>
-    hub: pulse_http.Hub
+    hub: pulse_http.Hub<u64>
     policy: pulse_http.Policy
     key: Vec<u8>
     users: u64 = 0
@@ -20,7 +20,7 @@ fn identify(s: Server, cookies: str) -> u64 {
 
 fn document(mut s: Server, i: u64, code: u16) -> http.Response {
     let model = s.models[s.hub.slots[i].scope.route].clone()
-    let _checked = s.hub.draw(i, s.now, { b, ctx => view(mut b, ctx, model) }) ?? {
+    let _checked = s.hub.draw(i, s.now, { b, move ctx => view(mut b, ctx, model) }) ?? {
         if code == 200 { s.hub.discard(i) }
         return pulse_http.failure()
     }
@@ -100,7 +100,7 @@ fn route(mut s: Server, id: http.ConnId, mut streaming: bool, req: http.WireRequ
     let result = s.hub.pages.update(m, who, s.now, mut s.models[who.route], input, update)
     let dest = if result.status == .Redirect { result.destination.clone() } else { base.clone() }
     let feedback: Option<u64> = if task { .Some(2) } else { .None }
-    if s.hub.outcome(cmd.index, result.status, request, dest, s.routes, feedback) is .Some(reply) { return reply.clone() }
+    if s.hub.complete(cmd.index, result, request, dest, s.routes, feedback) is .Some(reply) { return reply.clone() }
     let routes = s.routes.clone()
     pulse_http.native(result.status, dest, routes) { code => document(mut s, cmd.index, code) }
 }
@@ -148,12 +148,13 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, s
     let clock = http.DateCache.new()
     std.sys.Stdio.write_out(std.bytes.of_str("${origin}/seats/7\n"))?
     while !reactor.is_drained() {
-        reactor.wait(clock.now().ms)?
+        if s.hub.index.busy() { reactor.wait_capped(clock.now().ms, 0)? }
+        else { reactor.wait(clock.now().ms)? }
         let now = clock.now()
         s.now = now.ms
         reactor.dispatch_stream_sockets(transport, mut s, now)?
         let models = s.models.clone()
-        s.hub.flush(mut reactor, transport, now.ms, allowed, { who => models[who.route].version }) { b, ctx =>
+        s.hub.flush(mut reactor, transport, now.ms, allowed, { who => models[who.route].version }) { b, move ctx =>
             view(mut b, ctx, models[ctx.scope.route])
         }
     }

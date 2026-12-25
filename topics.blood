@@ -1,0 +1,259 @@
+namespace pulse
+
+@derive(Copy)
+pub struct Interest<T: Copy + Eq> {
+    tenant: u64
+    topic: T
+}
+
+pub fn interest<T: Copy + Eq>(scope: Scope, topic: T) -> Interest<T> {
+    Interest { tenant: scope.tenant, topic: topic.clone() }
+}
+
+pub fn Interest.matches<T: Copy + Eq>(key: Interest<T>, scope: Scope, topic: T) -> bool {
+    key.tenant == scope.tenant && key.topic == topic
+}
+
+@derive(Copy, Eq)
+pub struct Target { mount: Mount, key: u64 }
+
+struct Bucket<T: Copy + Eq> {
+    key: Interest<T>
+    targets: Vec<Target> = []
+    cursor: u64 = 0
+    // Visit [cursor, end) then [0, wrap). Later joins append outside both spans.
+    end: u64 = 0
+    wrap: u64 = 0
+}
+
+struct Membership<T: Copy + Eq> {
+    target: Target
+    topics: Vec<T>
+}
+
+@derive(Copy)
+pub struct WatchLimits {
+    per_region: u64 = 32
+    per_mount: u64 = 128
+    total: u64 = 8192
+    pending: u64 = 512
+    history: u64 = 256
+}
+
+pub struct Registry<T: Copy + Eq> {
+    priv limits: WatchLimits
+    priv buckets: Vec<Bucket<T>> = []
+    priv members: Vec<Membership<T>> = []
+    priv count: u64 = 0
+    priv pending: Vec<Target> = []
+    priv overflow: Vec<Mount> = []
+    priv next_bucket: u64 = 0
+    priv journal: Vec<Interest<T>> = []
+    priv sequence: u64 = 0
+}
+
+pub fn registry<T: Copy + Eq>(limits: WatchLimits = .{}) -> Registry<T> { Registry { limits } }
+
+pub fn Registry.begin<T: Copy + Eq>(r: Registry<T>, sc: Screen<T>, only: Option<u64> = .None) -> Batch<T> {
+    let b = sc.begin(only)
+    b.started = .Some(r.sequence)
+    b.watch_limit = r.limits.per_region
+    move b
+}
+
+pub fn Registry.len<T: Copy + Eq>(r: Registry<T>) -> u64 { r.count }
+
+pub fn Registry.targets<T: Copy + Eq>(r: Registry<T>, scope: Scope, topic: T) -> Vec<Target> {
+    for b in r.buckets {
+        if b.key.matches(scope, topic) { return b.targets.clone() }
+    }
+    []
+}
+
+pub fn Registry.watches<T: Copy + Eq>(r: Registry<T>, target: Target) -> Vec<T> {
+    for m in r.members { if m.target == target { return m.topics.clone() } }
+    []
+}
+
+fn remove_target<T: Copy + Eq>(mut r: Registry<T>, target: Target) {
+    let i = r.buckets.len()
+    while i > 0 {
+        i -= 1
+        for j in 0..r.buckets[i].targets.len() {
+            if r.buckets[i].targets[j] == target {
+                let _gone = try r.buckets[i].targets.remove(j)
+                if j < r.buckets[i].cursor { r.buckets[i].cursor -= 1 }
+                if j < r.buckets[i].end { r.buckets[i].end -= 1 }
+                if j < r.buckets[i].wrap { r.buckets[i].wrap -= 1 }
+                r.count -= 1
+                break
+            }
+        }
+        if r.buckets[i].targets.len() == 0 { let _empty = try r.buckets.remove(i) }
+    }
+}
+
+fn unlink<T: Copy + Eq>(mut r: Registry<T>, page: Mount, only: Option<u64>) {
+    let i = r.members.len()
+    while i > 0 {
+        i -= 1
+        let target = r.members[i].target
+        if target.mount != page { continue }
+        if only is .Some(k) && k != target.key { continue }
+        for j in 0..r.pending.len() {
+            if r.pending[j] == target { let _pending = try r.pending.remove(j); break }
+        }
+        remove_target(mut r, target)
+        let _old = try r.members.remove(i)
+    }
+}
+
+pub fn Registry.retire<T: Copy + Eq>(mut r: Registry<T>, page: Mount) {
+    unlink(mut r, page, .None)
+    for j in 0..r.overflow.len() {
+        if r.overflow[j] == page { let _gone = try r.overflow.remove(j); break }
+    }
+}
+
+fn register<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, target: Target, topics: Vec<T>) {
+    if topics.len() == 0 { return }
+    for topic in topics {
+        let i = for j in 0..r.buckets.len() {
+            if r.buckets[j].key.matches(scope, topic) { break j }
+        } else { r.buckets.len() }
+        if i == r.buckets.len() {
+            r.buckets.push(Bucket { key: Interest { tenant: scope.tenant, topic: topic.clone() } })
+        }
+        r.buckets[i].targets.push(target)
+        r.count += 1
+    }
+    r.members.push(Membership { target, topics: topics.clone() })
+}
+
+// Screen.install validates every staged root before the synchronous index swap.
+pub fn Registry.install<T: Copy + Eq>(mut r: Registry<T>, mut sc: Screen<T>, pages: Pages,
+    scope: Scope, now: u64, move batch: Batch<T>, document: Option<u64> = .None) -> Result<html_dsl.Html, RenderFailure> {
+    let selected = batch.selected.clone()
+    if document is .None && batch.staged.len() > 0 { selected.push(batch.staged[0].key) }
+    if batch.failure is .Some(reason) { return .Err(reason) }
+    let started = batch.started ?? return .Err(.Invalid)
+    if started > r.sequence || r.sequence - started > r.journal.len() { return .Err(.Stale) }
+    let from_index = r.journal.len() - (r.sequence - started)
+    for i in from_index..r.journal.len() {
+        let changed = r.journal[i]
+        for old in sc.regions {
+            if selected.len() > 0 && !includes(selected, old.key) { continue }
+            for topic in old.watches { if changed.matches(scope, topic) { return .Err(.Stale) } }
+        }
+        for root in batch.staged {
+            for topic in root.watches { if changed.matches(scope, topic) { return .Err(.Stale) } }
+        }
+    }
+    let keep = r.count
+    let local = 0u64
+    for m in r.members {
+        if m.target.mount != sc.page { continue }
+        if selected.len() > 0 && !includes(selected, m.target.key) { local += m.topics.len() }
+        else { keep -= m.topics.len() }
+    }
+    for root in batch.staged {
+        let n = root.watches.len()
+        local += n
+        keep += n
+        if n > r.limits.per_region || local > r.limits.per_mount || keep > r.limits.total {
+            return .Err(.WatchLimit)
+        }
+    }
+    let result = sc.install(pages, scope, now, move batch, document)
+    if result is .Ok(_) {
+        if selected.len() == 0 { unlink(mut r, sc.page, .None) }
+        else { for k in selected { unlink(mut r, sc.page, .Some(k)) } }
+        for root in sc.regions {
+            if selected.len() > 0 && !includes(selected, root.key) { continue }
+            register(mut r, scope, Target { mount: sc.page, key: root.key }, root.watches.clone())
+        }
+    }
+    move result
+}
+
+pub fn Registry.sequence<T: Copy + Eq>(r: Registry<T>) -> u64 { r.sequence }
+
+// A notification carries no model data. Reads always use current authorized state.
+fn publish_key<T: Copy + Eq>(mut r: Registry<T>, tenant: u64, topic: T) {
+    r.sequence += 1
+    if r.limits.history > 0 {
+        if r.journal.len() == r.limits.history { let _old = try r.journal.remove(0) }
+        r.journal.push(Interest { tenant, topic: topic.clone() })
+    }
+    for i in 0..r.buckets.len() {
+        let k = r.buckets[i].key
+        if k.tenant != tenant || k.topic != topic { continue }
+        r.buckets[i].end = r.buckets[i].targets.len()
+        r.buckets[i].wrap = r.buckets[i].cursor
+        break
+    }
+}
+
+pub fn Registry.committed<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, result: Outcome<T>) {
+    if result.status != .Committed { return }
+    for topic in unique(result.topics) { publish_key(mut r, scope.tenant, topic.clone()) }
+}
+
+fn schedule<T: Copy + Eq>(mut r: Registry<T>, target: Target) {
+    for old in r.pending { if old == target { return } }
+    if r.pending.len() < r.limits.pending {
+        r.pending.push(target)
+        return
+    }
+    // Reserve one terminal signal per admitted mount outside the work queue.
+    for m in r.overflow { if m == target.mount { return } }
+    r.overflow.push(target.mount)
+}
+
+// Keep the cursor across bursts. Resetting it on every write starves late readers.
+pub fn Registry.advance<T: Copy + Eq>(mut r: Registry<T>, budget: u64) -> u64 {
+    let n = r.buckets.len()
+    let idle = 0u64
+    let visits = 0u64
+    while idle < n && visits < budget {
+        if r.next_bucket >= n { r.next_bucket = 0 }
+        let i = r.next_bucket
+        r.next_bucket += 1
+        if r.buckets[i].cursor == r.buckets[i].end {
+            if r.buckets[i].wrap == 0 { idle += 1; continue }
+            r.buckets[i].end = r.buckets[i].wrap
+            r.buckets[i].wrap = 0
+            r.buckets[i].cursor = 0
+        }
+        idle = 0
+        let j = r.buckets[i].cursor
+        let target = r.buckets[i].targets[j]
+        r.buckets[i].cursor += 1
+        schedule(mut r, target)
+        visits += 1
+    }
+    visits
+}
+
+pub fn Registry.busy<T: Copy + Eq>(r: Registry<T>) -> bool {
+    if r.pending.len() > 0 || r.overflow.len() > 0 { return true }
+    for b in r.buckets { if b.cursor < b.end || b.wrap > 0 { return true } }
+    false
+}
+
+pub fn Registry.next_target<T: Copy + Eq>(mut r: Registry<T>) -> Option<Target> {
+    .Some(r.pending.remove(0) ?? return .None)
+}
+
+pub fn Registry.next_overflow<T: Copy + Eq>(mut r: Registry<T>) -> Option<Mount> {
+    .Some(r.overflow.remove(0) ?? return .None)
+}
+
+// A trusted service publishes after its transaction commits. Versions are hints,
+// never a replacement for the viewer's current authorized read.
+@derive(Copy)
+pub struct Publication<T: Copy + Eq> { tenant: u64, topic: T, version: u64 }
+
+pub fn Registry.publish<T: Copy + Eq>(mut r: Registry<T>, change: Publication<T>) {
+    publish_key(mut r, change.tenant, change.topic.clone())
+}

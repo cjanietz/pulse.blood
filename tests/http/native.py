@@ -1,5 +1,7 @@
 """Exercise the application through ordinary HTTP. No browser dependencies."""
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import http.client
 from pathlib import Path
 import re
@@ -130,6 +132,34 @@ def verify(base):
     print("Native routing, policy, ownership, 303, 409 and 422 passed")
 
 
+def race(base):
+    racers = [page(base), page(base)]
+    start = Barrier(2, timeout=5)
+
+    def claim(client):
+        cookie, fields, _ = client
+        conn = http.client.HTTPConnection("127.0.0.1", urlsplit(base).port, timeout=5)
+        try:
+            start.wait()
+            conn.request("POST", seat + "/action", urlencode(fields), {
+                "Cookie": cookie, "Origin": base, "Content-Type": "application/x-www-form-urlencoded"})
+            return conn.getresponse().status
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        statuses = list(pool.map(claim, racers))
+    assert sorted(statuses) == [303, 409]
+    for (cookie, _, _), status in zip(racers, statuses):
+        _, fields, body = page(base, seat, cookie)
+        assert ("Release seat" in body) == (status == 303)
+        if status == 303:
+            assert fields["version"] == "1"
+    print("Native race passed with one 303 and one 409")
+
+
 if __name__ == "__main__":
     with server() as origin:
         verify(origin)
+    with server() as origin:
+        race(origin)

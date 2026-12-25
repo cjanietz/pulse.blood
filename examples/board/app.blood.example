@@ -1,0 +1,60 @@
+namespace client
+
+struct Task { id: u64, title: str, done: bool = false, version: u64 = 1 }
+struct Board {
+    version: u64 = 0
+    next: u64 = 4
+    rows: Vec<Task> = [Task { id: 1, title: "Tea" }, Task { id: 2, title: "Coffee" }, Task { id: 3, title: "Milk" }]
+}
+
+@derive(Copy, Eq)
+enum Action { Create, Rename, Complete, Reopen, Delete }
+@derive(Copy, Eq)
+enum Topic { Board { id: u64 }, Task { board: u64, id: u64 } }
+
+fn actions() -> Result<pulse.Actions<Action>,pulse.Invalid> {
+    pulse.bindings<Action>([
+        .{ name: "create", message: .Create, fields: ["title"] },
+        .{ name: "rename", message: .Rename, record: true, guarded: true, fields: ["title"] },
+        .{ name: "complete", message: .Complete, record: true, guarded: true },
+        .{ name: "reopen", message: .Reopen, record: true, guarded: true },
+        .{ name: "delete", message: .Delete, record: true, guarded: true }
+    ])
+}
+
+fn writable(who: pulse.Scope) -> bool { allowed(who) && who.principal % 10 != 3 }
+
+fn change(board: Board, edit: pulse.Input<Action>, who: pulse.Scope) -> pulse.Decision<Board,Topic> {
+    if !writable(who) { return .Denied }
+    let next = board.clone()
+    let title = if edit.fields.len() == 1 { edit.fields[0].value.clone() } else { "" }
+    if edit.message == .Create || edit.message == .Rename {
+        if title == "" || title.len > 100 { return .Validation { draft: move title, error: "Use 1 to 100 bytes." } }
+    }
+    let topics: Vec<Topic> = [.Board { id: who.route }]
+    if edit.message == .Create {
+        if next.rows.len() >= 100 { return .Validation { draft: move title, error: "Board is full." } }
+        next.rows.push(Task { id: next.next, title: move title })
+        next.next += 1
+    } else {
+        let id = edit.id ?? return .Denied
+        let i = for pos in 0..next.rows.len() {
+            if next.rows[pos].id == id { break pos }
+        } else { return .Conflict { draft: move title } }
+        if edit.version != .Some(next.rows[i].version) { return .Conflict { draft: move title } }
+        if edit.message == .Delete {
+            let _row = try next.rows.remove(i)
+        } else {
+            if edit.message == .Rename { next.rows[i].title = move title }
+            else {
+                let desired = edit.message == .Complete
+                if next.rows[i].done == desired { return .Unchanged }
+                next.rows[i].done = desired
+            }
+            next.rows[i].version += 1
+        }
+        topics.push(.Task { board: who.route, id })
+    }
+    next.version += 1
+    .Commit { model: move next, topics: move topics }
+}

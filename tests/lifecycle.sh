@@ -13,3 +13,12 @@ reject() {
 }
 reject 'let _ = change(Board {}, Foreign.Other, pulse.Scope { session: 1, principal: 1, tenant: 1, route: 1, build: 1 })'
 reject 'let _invalid: pulse.Decision<Board,Topic> = .Commit { model: Board {}, topics: [Foreign.Other] }'
+cp "$root/examples/topics.blood.example" client/live_tests.blood
+rm client/wrong_tests.blood
+sh "$root/tests/run-one.sh" "client.typed resources" "$@"
+sh "$root/tests/run-one.sh" "client.background publisher" "$@"
+reject 'let k = pulse.interest(viewer(1, 1), Resource.Board(7))
+    let _ = k.matches(viewer(1, 1), Foreign.Other)'
+rm client/wrong_tests.blood
+cp "$root/examples/editor.blood.example" client/live_tests.blood
+sh "$root/tests/run-one.sh" "client.private editors" "$@"

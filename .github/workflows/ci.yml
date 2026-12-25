@@ -56,12 +56,14 @@ jobs:
         run: |
           sh tests/browser.sh fetch
           sh tests/browser.sh test
+          sh tests/board.sh test
       - name: Adapter and grant controls
         if: matrix.suite == 'http'
         run: |
           sh tests/http.sh test
           sh tests/http.sh native
           sh tests/http.sh live
+          sh tests/board.sh native
           sh tests/http/pressure.sh
       - name: Verify package and consumer
         if: matrix.suite == 'verify'

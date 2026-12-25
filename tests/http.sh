@@ -26,7 +26,7 @@ case "${1:-test}" in
         mkdir -p "$cache"
         cp -R .blood/pkgs "$cache/"
         exit ;;
-    test|serve|live|native|browser|build) ;;
+    test|serve|live|native|browser|build|board-*) ;;
     *) exit 2 ;;
 esac
 cp "$lock" .
@@ -36,13 +36,23 @@ cp -R "$cache/pkgs" .blood/
 blood pkg lock --offline
 cmp "$lock" package.lock
 if [ "${1:-test}" != test ]; then
-    for src in "$root"/examples/live/*.blood.example; do
+    example=live
+    case "$1" in board-*) example=board ;; esac
+    for src in "$root"/examples/"$example"/*.blood.example; do
         cp "$src" "client/$(basename "$src" .example)"
     done
+    case "$1" in
+        board-archive*) patch -s -p0 < "$root/examples/board/archive.patch" ;;
+    esac
     cp "$root"/assets/pulse.js "$root"/assets/pulse.css .
     blood build client.main -o "$work/server"
     case "$1" in
-        build) exit ;;
+        build|board-build) exit ;;
+        board-archive-test) "$root/.tools/browser/bin/python" -B "$root/tests/http/archive.py" & ;;
+        board-archive|board-serve) ./server & ;;
+        board-native) python3 -B "$root/tests/http/board.py" & ;;
+        board-test) "$root/.tools/browser/bin/python" -B "$root/tests/http/board_browser.py" & ;;
+        board-*) exit 2 ;;
         serve) ./server & ;;
         native) python3 -B "$root/tests/http/native.py" & ;;
         live) python3 -B "$root/tests/http/live.py" & ;;
@@ -55,7 +65,7 @@ if [ "${1:-test}" != test ]; then
 fi
 python3 "$root/tests/http/fixtures.py" >client/wire_tests.blood
 cp "$root/tests/http/stream.blood.example" client/stream_tests.blood
-for name in "wire fixtures" "stream budgets" "attachment lifecycle"; do
+for name in "indexed producer" "indexed recovery" "indexed audience" "indexed commits" "indexed teardown" "typed hub" "wire fixtures" "stream budgets" "attachment lifecycle"; do
     sh "$root/tests/run-one.sh" "client.$name"
 done
 sh "$root/tests/run-one.sh" "client.http response"

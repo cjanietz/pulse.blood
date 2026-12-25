@@ -78,8 +78,8 @@ The script checks the toolchain and manifest, runs `blood check` and
 `blood lint`, then runs the named package test in debug and release
 and the [example](../examples/basic.blood.example) in an independent
 client. Expect individual summaries with `picked=1 executed=1 passed=1`.
-The verifier also checks eleven Pulse tests in each mode, independent
-seat and board examples and compiler rejection controls.
+The verifier also checks 20 Pulse tests in each mode, independent
+seat, board and topic examples and compiler rejection controls.
 Verdict caching is disabled so a repeat run must still execute the tests.
 No dependency fetch, Git checkout, planning tools or network access
 are needed once the toolchain and dependencies are prepared.
@@ -106,3 +106,11 @@ as local development. The weekly schedule runs both sanitizer jobs.
 Manual dispatch selects all five jobs, including the independent [browser journeys](browser.md). Pull requests, pushes and manual dispatch also run the [HTTP fixture](http.md) independently and `sh tests/install.sh` in the verification job. The latter requires Git and network access to prepare the first disposable installation. The second runs offline. Each reports its own outcome
 even if another fails. Local runs exercise the commands independently of
 the hosted runner.
+
+## Board verification
+
+The HTTP job also runs `sh tests/board.sh native`. After the same package
+preparation and `sh tests/browser.sh fetch`, run `sh tests/board.sh test` for
+the [board baseline](board.md), [editing races](editing.md) and separate
+Archive build. The reconnect case waits through a real 30-second disconnect
+grace interval. All clients run against disposable loopback listeners.

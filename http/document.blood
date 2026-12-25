@@ -1,7 +1,7 @@
 namespace pulse_http
 
 // Build the enhanced shell from the exact checked roots installed by draw.
-pub fn Hub.document(h: Hub, i: u64, now: u64, title: str) -> Option<html_dsl.Html> {
+pub fn Hub.document<T: Copy + Eq>(h: Hub<T>, i: u64, now: u64, title: str, continuity: str = "") -> Option<html_dsl.Html> {
     let p = h.slots[i]
     let roots: Vec<html_dsl.Html> = []
     for key in p.keys {
@@ -10,6 +10,7 @@ pub fn Hub.document(h: Hub, i: u64, now: u64, title: str) -> Option<html_dsl.Htm
     }
     let attrs = html_dsl.Attrs.new().data("protocol", "1").data("build", "${p.scope.build}")
         .data("mount", p.mount.wire()).data("page", p.path)
+    if continuity != "" { attrs = attrs.data("pulse-owner", continuity) }
     let .Ok(doc) = html_dsl.document_limited(.{ max_output_bytes: 65536 }) { h =>
         h.head { head =>
             head.meta_charset("utf-8")

@@ -7,7 +7,7 @@ from native import server, request, page, seat, task
 
 
 class Stream:
-    def __init__(self, base, cookie, fields, path=seat, cursor=""):
+    def __init__(self, base, cookie, fields, path=seat, cursor="", regions=None):
         self.base, self.cookie, self.path = base, cookie, path
         self.fields = fields
         self.conn = HTTPConnection("127.0.0.1", urlsplit(base).port, timeout=6)
@@ -16,7 +16,7 @@ class Stream:
         self.response = self.conn.getresponse()
         assert self.response.status == 200
         self.roots = {}
-        for _ in range(2 if path == task else 1):
+        for _ in range(regions or (2 if path == task else 1)):
             self.snapshot()
         ready = self.read("ready")
         assert set(ready["regions"]) == set(self.roots)

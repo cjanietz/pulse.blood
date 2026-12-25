@@ -33,3 +33,11 @@ message. A nonempty error produces an alert associated with the invalid
 field. Remove the error on correction. Use `v.status` once per region for
 ordinary feedback. Run `blood test -k 'native controls'` for round trips
 and `blood test -k 'accessible feedback'` for the two-tab and reorder checks.
+
+For several independent editors, see [keyed feedback](lifecycle.md#several-editors-on-one-mount).
+Set `protect` on a text editor with stable root and form keys. Supply
+`feedback_request` from its own private result. Render the original version
+as the write guard, with `current` and `latest` describing the authorized
+record for review. These data attributes never enter the action field list.
+The [board views](../examples/board/views.blood.example) illustrate both
+creation and guarded updates.

@@ -1,0 +1,117 @@
+--- client/app.blood
++++ client/app.blood
+@@ -1,6 +1,6 @@
+ namespace client
+ 
+-struct Task { id: u64, title: str, done: bool = false, version: u64 = 1 }
++struct Task { id: u64, title: str, done: bool = false, archived: bool = false, version: u64 = 1 }
+ struct Board {
+     version: u64 = 0
+     next: u64 = 4
+@@ -8,7 +8,7 @@
+ }
+ 
+ @derive(Copy, Eq)
+-enum Action { Create, Rename, Complete, Reopen, Delete }
++enum Action { Create, Rename, Complete, Reopen, Archive, Delete }
+ @derive(Copy, Eq)
+ enum Topic { Board { id: u64 }, Task { board: u64, id: u64 } }
+ 
+@@ -18,6 +18,7 @@
+         .{ name: "rename", message: .Rename, record: true, guarded: true, fields: ["title"] },
+         .{ name: "complete", message: .Complete, record: true, guarded: true },
+         .{ name: "reopen", message: .Reopen, record: true, guarded: true },
++        .{ name: "archive", message: .Archive, record: true, guarded: true },
+         .{ name: "delete", message: .Delete, record: true, guarded: true }
+     ])
+ }
+@@ -42,10 +43,12 @@
+             if next.rows[pos].id == id { break pos }
+         } else { return .Conflict { draft: move title } }
+         if edit.version != .Some(next.rows[i].version) { return .Conflict { draft: move title } }
++        if next.rows[i].archived { return .Denied }
+         if edit.message == .Delete {
+             let _row = try next.rows.remove(i)
+         } else {
+-            if edit.message == .Rename { next.rows[i].title = move title }
++            if edit.message == .Archive { next.rows[i].archived = true }
++            else if edit.message == .Rename { next.rows[i].title = move title }
+             else {
+                 let desired = edit.message == .Complete
+                 if next.rows[i].done == desired { return .Unchanged }
+--- client/query.blood
++++ client/query.blood
+@@ -1,6 +1,6 @@
+ namespace client
+ 
+-struct Query { q: str = "", page: u64 = 1, edit: u64 = 0 }
++struct Query { archived: bool = false, q: str = "", page: u64 = 1, edit: u64 = 0 }
+ 
+ fn parse(raw: str) -> Option<Query> {
+     let query = Query {}
+@@ -17,6 +17,10 @@
+             "q" => {
+                 if value.len > 100 || value.contains("\n") || value.contains("\r") { return .None }
+                 query.q = move value
++            }
++            "archived" => {
++                if value != "1" { return .None }
++                query.archived = true
+             }
+             "page" => {
+                 query.page = std.num.parse_u64(value) ?? return .None
+@@ -40,6 +44,7 @@
+         std.url.encode_component(mut out, query.q)
+         sep = "&"
+     }
++    if query.archived { out = "${out}${sep}archived=1"; sep = "&" }
+     if page > 1 { out = "${out}${sep}page=${page}"; sep = "&" }
+     if edit != 0 { out = "${out}${sep}edit=${edit}" }
+     move out
+@@ -60,6 +65,7 @@
+     for i in 0..board.rows.len() {
+         let t = board.rows[i]
+         if t.id == query.edit { result.selected = .Some(t.clone()) }
++        if t.archived != query.archived { continue }
+         result.total += 1
+         if t.done { result.done += 1 }
+         if t.title.contains(query.q) { matches.push(i) }
+--- client/views.blood
++++ client/views.blood
+@@ -10,13 +10,16 @@
+     let list = project(board, query)
+     let base = ctx.path.clone()
+     let action = "${base}/action"
+-    let edit = writable(ctx.scope)
++    let edit = writable(ctx.scope) && !query.archived
+     let id = ctx.scope.route
+     batch.region(1, 8192) { v =>
+         v.render { h =>
+             h.h1("Board ${id}")
++            if query.archived { nav(mut h, base, "Active") }
++            else { nav(mut h, "${base}?archived=1", "Archived") }
+             h.form(.{ method: .Some(.Get), action: .Some(base.clone()), attrs: html_dsl.Attrs.new().data("pulse-search", "1") }) { f =>
+                 if query.edit != 0 { f.input("selection", .Hidden, .{ name: .Some("edit"), value: .Some("${query.edit}") }) }
++                if query.archived { f.input("archive-filter", .Hidden, .{ name: .Some("archived"), value: .Some("1") }) }
+                 f.label("search", "Search tasks")
+                 f.input("search", .Text, .{ name: .Some("q"), value: .Some(query.q.clone()) })
+                 f.button("Search", .{ kind: .Some(.Submit) })
+@@ -38,6 +41,7 @@
+             if edit {
+                 v.form(bindings, .{ key: t.id, action: action.clone(), csrf: ctx.csrf.clone(), id: .Some(t.id), version: .Some(t.version),
+                     choices: [.{ event: if t.done { "reopen" } else { "complete" }, label: if t.done { "Reopen" } else { "Complete" } },
++                              .{ event: "archive", label: "Archive" },
+                               .{ event: "delete", label: "Delete" }] })
+             }
+         }
+@@ -65,6 +69,10 @@
+         if edit && query.edit != 0 {
+             v.watch(.Task { board: id, id: query.edit })
+             if list.selected is .Some(t) {
++                if t.archived {
++                    v.render { h => h.p("Task archived.", html_dsl.Attrs.new().role("status").data("pulse-removed", "${query.edit}")) }
++                    return
++                }
+                 v.render { h => h.p("Current title: ${t.title}") }
+                 v.form(bindings, .{ key: t.id, action: action.clone(), csrf: ctx.csrf.clone(), id: .Some(t.id), version: .Some(rename.base ?? t.version),
+                     protect: true, feedback_request: rename.request.clone(), latest: t.title.clone(), current: .Some(t.version),

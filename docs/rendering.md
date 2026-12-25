@@ -17,7 +17,7 @@ The screen assigns the next epoch to each affected region. Unchanged
 siblings keep their previous revision. The application owns record versions.
 An installed snapshot includes the last successful distinct watches.
 Replacing watches A/B with B/B/C leaves B/C. Declaring none removes all
-interest for that region. Later fan-out code can consume this metadata.
+interest for that region. The [topic registry](topics.md) uses these watches for live delivery.
 
 All IDs, bytes, revisions and watches are staged. A failed document
 including outer layout overflow leaves the old set intact. A newer

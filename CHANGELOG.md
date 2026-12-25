@@ -11,3 +11,8 @@
 - Added native HTTP routing, request checks, private feedback and loopback examples.
 - Added bounded SSE attachments, personalized snapshots and reconnect recovery.
 - Added the versioned browser runtime, optional CSS and independent Chromium checks.
+- Added tenant-scoped typed subscriptions, bounded publication and selective live refreshes.
+  Stored HTTP hubs now take a topic type such as `Hub<u64>`. Draw callbacks take
+  an owned context. See the [migration examples](docs/topics.md).
+- Added a standalone in-memory board, opt-in GET navigation, keyed form
+  feedback, draft recovery and an [Archive extension](docs/editing.md).

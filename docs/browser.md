@@ -55,8 +55,9 @@ mount or incompatible build requires the fresh-page link. Denied access
 clears protected regions. A failed POST is never retried automatically.
 
 The runtime replaces complete roots and restores focus by stable ID where
-possible. Keep unsent work outside frequently replaced regions. Concurrent
-draft merging, caret and composition preservation are future board work.
+possible. The [board](board.md) also opts into search and paging.
+See [concurrent editing](editing.md) for private draft handling, selection,
+composition and deliberate conflict recovery.
 
 ## Verify Chromium
 

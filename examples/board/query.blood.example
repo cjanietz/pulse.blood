@@ -1,0 +1,75 @@
+namespace client
+
+struct Query { q: str = "", page: u64 = 1, edit: u64 = 0 }
+
+fn parse(raw: str) -> Option<Query> {
+    let query = Query {}
+    if raw == "" { return .Some(move query) }
+    if raw.len > 400 { return .None }
+    let seen = Set.new<str>()
+    for part in raw.split("&") {
+        let pair = part.split("=")
+        if pair.len() != 2 || !seen.insert(pair[0].clone()) { return .None }
+        let value = ""
+        try { std.url.decode_component(pair[1], mut value)? }
+        catch { std.Malformed { at: _ } => { return .None } }
+        match pair[0] {
+            "q" => {
+                if value.len > 100 || value.contains("\n") || value.contains("\r") { return .None }
+                query.q = move value
+            }
+            "page" => {
+                query.page = std.num.parse_u64(value) ?? return .None
+                if query.page == 0 { return .None }
+            }
+            "edit" => {
+                query.edit = std.num.parse_u64(value) ?? return .None
+                if query.edit == 0 { return .None }
+            }
+            _ => { return .None }
+        }
+    }
+    .Some(move query)
+}
+
+fn url(base: str, query: Query, page: u64, edit: u64) -> str {
+    let out = base.clone()
+    let sep = "?"
+    if query.q != "" {
+        out = "${out}?q="
+        std.url.encode_component(mut out, query.q)
+        sep = "&"
+    }
+    if page > 1 { out = "${out}${sep}page=${page}"; sep = "&" }
+    if edit != 0 { out = "${out}${sep}edit=${edit}" }
+    move out
+}
+
+struct Projection {
+    page: u64 = 1
+    last: u64 = 1
+    done: u64 = 0
+    total: u64 = 0
+    rows: Vec<Task> = []
+    selected: Option<Task> = .None
+}
+
+fn project(board: Board, query: Query) -> Projection {
+    let result = Projection {}
+    let matches: Vec<u64> = []
+    for i in 0..board.rows.len() {
+        let t = board.rows[i]
+        if t.id == query.edit { result.selected = .Some(t.clone()) }
+        result.total += 1
+        if t.done { result.done += 1 }
+        if t.title.contains(query.q) { matches.push(i) }
+    }
+    if matches.len() > 0 { result.last = (matches.len() + 1) / 2 }
+    result.page = if query.page > result.last { result.last } else { query.page }
+    let start = (result.page - 1) * 2
+    for i in start..matches.len() {
+        if i >= start + 2 { break }
+        result.rows.push(board.rows[matches[i]].clone())
+    }
+    move result
+}

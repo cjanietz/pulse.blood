@@ -32,24 +32,38 @@ fn unique<T: Copy + Eq>(items: Vec<T>) -> Vec<T> {
 
 pub fn Pages.update<M,Msg,T: Copy + Eq>(mut p: Pages, page: Mount, scope: Scope, now: u64,
     mut model: M, msg: Msg, handler: (M, Msg, Scope) -> Decision<M,T>) -> Outcome<T> {
+    p.update_editor(page, scope, now, Editor {}, "", .None, mut model, msg, handler)
+}
+
+pub fn Pages.update_editor<M,Msg,T: Copy + Eq>(mut p: Pages, page: Mount, scope: Scope, now: u64,
+    editor: Editor, request: str, base: Option<u64>, mut model: M, msg: Msg,
+    handler: (M, Msg, Scope) -> Decision<M,T>) -> Outcome<T> {
     let i = locate(p, page, scope, now) ?? return Outcome { status: .Inactive }
     if p.entries[i].serial == 0 { p.entries[i].since = now }
     let decision = handler(model, msg, scope)
+    let entry = p.entries[i].errors.clone()
+    for pos in 0..entry.len() {
+        if entry[pos].editor == editor {
+            let _old = try entry.remove(pos)
+            break
+        }
+    }
     match decision {
         .Commit { model: next, topics } => {
             model = move next
-            p.entries[i].draft = ""
-            p.entries[i].error = ""
+            p.entries[i].errors = move entry
             Outcome { status: .Committed, topics: unique(topics) }
         }
         .Validation { draft, error } => {
-            p.entries[i].draft = move draft
-            p.entries[i].error = move error
+            if entry.len() >= 16 || draft.len > 4096 || request.len > 128 || error.len > 4096 { return Outcome { status: .Failure } }
+            entry.push(Feedback { editor, request: request.clone(), base, draft: move draft, error: move error })
+            p.entries[i].errors = move entry
             Outcome { status: .Validation }
         }
         .Conflict { draft } => {
-            p.entries[i].draft = move draft
-            p.entries[i].error = "Conflict"
+            if entry.len() >= 16 || draft.len > 4096 || request.len > 128 { return Outcome { status: .Failure } }
+            entry.push(Feedback { editor, request: request.clone(), base, draft: move draft, error: "Conflict" })
+            p.entries[i].errors = move entry
             Outcome { status: .Conflict }
         }
         .Redirect { destination } => Outcome { status: .Redirect, destination: move destination }

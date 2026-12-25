@@ -61,3 +61,16 @@ their own transactions. Pulse cannot undo their writes and never retries
 a lost reply. Run `blood test -k 'private outcomes'` to exercise the table's
 noncommitting cases and `sh tests/lifecycle.sh` for the working examples and
 two intentional cross-page compiler refusals.
+
+## Several editors on one mount
+
+Use [update_editor](../examples/editor.blood.example) with an Editor made
+from the registered root, form and authorized record (zero for creation).
+The board verifies the decoded operation and selected ID against the original
+mount before choosing this key. Keep the request ID and submitted version
+separate from business fields. A commit clears only that key. Validation and
+conflict replace its feedback. The adapter exposes the private collection in
+`Context.errors`. Use `pulse.feedback` with the same key during rendering.
+One mount holds at most 16 rejected editors, each with a 4096-byte draft,
+4096-byte error and 128-byte request ID. Excess feedback returns Failure
+without eviction. The legacy update and view pair uses the all-zero key.

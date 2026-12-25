@@ -1,0 +1,190 @@
+namespace client
+
+struct Server {
+    routes: Vec<pulse_http.Route>
+    hub: pulse_http.Hub<Topic>
+    policy: pulse_http.Policy
+    key: Vec<u8>
+    users: u64 = 0
+    now: u64 = 0
+    models: Vec<Board> = [Board {}, Board {}, Board {}, Board {}]
+    script: str
+    style: str
+}
+
+fn identify(s: Server, cookies: str) -> u64 {
+    let value = http.Cookie.get(cookies, "pulse") ?? return 0
+    let proof = http.Cookie.verify(s.key, value) ?? return 0
+    std.num.parse_u64(proof) ?? 0
+}
+
+fn document(mut s: Server, i: u64, code: u16) -> http.Response {
+    let model = s.models[slot(s.hub.slots[i].scope)].clone()
+    let _checked = s.hub.draw(i, s.now, { b, move ctx => view(mut b, ctx, model) }) ?? {
+        if code == 200 { s.hub.discard(i) }
+        return pulse_http.failure()
+    }
+    let who = s.hub.slots[i].scope
+    let owner = http.Cookie.sign(s.key, "editor-${who.session}-${who.principal}-${who.tenant}-${who.route}")
+    let html = s.hub.document(i, s.now, "Task board", owner.split(".")[1]) ?? {
+        if code == 200 { s.hub.discard(i) }
+        return pulse_http.failure()
+    }
+    pulse_http.response(code, move html)
+}
+
+fn allowed(who: pulse.Scope) -> bool {
+    (who.tenant == 1 || who.tenant == 2) && who.principal != 0 &&
+        (who.route == 7 || (who.route == 8 && who.principal % 10 != 3))
+}
+
+fn slot(who: pulse.Scope) -> u64 { (who.tenant - 1) * 2 + (who.route - 7) }
+
+fn redirect(dest: str) -> http.Response {
+    http.Response.text(303, "").with_header("Location", dest.clone())
+}
+
+fn route(mut s: Server, id: http.ConnId, mut streaming: bool, req: http.WireRequest, rx: [u8]) -> http.Response {
+    let path = http.path(rx, req.head)
+    let query = http.query_text(rx, req.head)
+    let stream = path.ends_with("/events") || path.ends_with("/status")
+    let target = match pulse_http.resolve(s.routes, path, "") {
+        .Err(code) => { return http.Response.text(code, "Invalid destination") }
+        .Ok(t) => t.clone()
+    }
+    if target.endpoint is .Action {
+        if !(req.head.method is .Post) { return http.Response.wrong_method("POST") }
+    } else if !(req.head.method is .Get) { return http.Response.wrong_method("GET") }
+    if target.endpoint is .Asset {
+        if target.name == "script" { return http.Response.text(200, s.script.clone()).with_content_type("application/javascript") }
+        return http.Response.text(200, s.style.clone()).with_content_type("text/css")
+    }
+    let user = identify(s, pulse_http.header(rx, req.head, "Cookie") ?? return http.Response.text(403, "Denied"))
+    let guest = user == 0
+    // Loopback fixture roles. A new guest can choose a second tenant or a read-only account.
+    if target.name == "demo" {
+        if !guest || !(target.endpoint is .Page) || (target.resource != 2 && target.resource != 3) { return http.Response.text(403, "Denied") }
+        s.users += 1
+        user = s.users * 10 + target.resource
+        let value = s.policy.cookie(http.Cookie.sign(s.key, "${user}")) ?? return pulse_http.failure()
+        return redirect("/boards/7").with_header("Set-Cookie", value)
+    }
+    if target.resource != 7 && target.resource != 8 { return http.Response.text(404, "Unknown board") }
+    let base = "/boards/${target.resource}"
+    if guest {
+        if !(target.endpoint is .Page) || !s.policy.guest { return http.Response.text(403, "Denied") }
+        s.users += 1
+        user = s.users * 10 + 1
+    }
+    let who = pulse.Scope { session: user, principal: user, tenant: if user % 10 == 2 { 2 } else { 1 }, route: target.resource, build: 1 }
+    if !allowed(who) { return http.Response.text(403, "Denied") }
+    if stream {
+        if !query.starts_with("mount=") { return http.Response.text(400, "Missing mount") }
+        let wire = query[6..query.len].clone()
+        let i = match s.hub.lookup(wire, who, s.now) {
+            .Ok(index) => index
+            .Err(code) => { return http.Response.text(code, "Fresh GET required") }
+        }
+        if target.endpoint is .Status { return http.Response.text(200, "resume") }
+        if !s.hub.join(i, id, s.now) { return http.Response.text(503, "At capacity") }
+        streaming = true
+        return http.Response.text(200, "")
+    }
+    if target.endpoint is .Page {
+        let q = parse(query) ?? return http.Response.text(400, "Invalid query")
+        let projection = project(s.models[slot(who)], q)
+        let canonical = url(base, q, projection.page, q.edit)
+        let requested = if query == "" { path.clone() } else { "${path}?${query}" }
+        if requested != canonical { return redirect(canonical) }
+        let i = s.hub.open(who, s.now, base, pulse_http.csrf(s.key, who), [1,2,3,4,5,6], query) ?? return http.Response.text(503, "At capacity")
+        let reply = document(mut s, i, 200)
+        if guest {
+            let value = s.policy.cookie(http.Cookie.sign(s.key, "${user}")) ?? return pulse_http.failure()
+            return reply.with_header("Set-Cookie", value)
+        }
+        return move reply
+    }
+    if !(target.endpoint is .Action) { return http.Response.text(404, "Unknown endpoint") }
+    if query != "" { return http.Response.text(400, "Unexpected query") }
+    if !writable(who) { return http.Response.text(403, "Denied") }
+    let cmd = match s.hub.command(s.policy, s.key, who, s.now, req, rx) {
+        .Err(409) => { return pulse_http.fresh(base) }
+        .Err(code) => { return http.Response.text(code, "Rejected") }
+        .Ok(c) => c.clone()
+    }
+    let .Ok(bindings) = actions() else { return pulse_http.failure() }
+    let .Ok(input) = bindings.decode(cmd.fields) else { return http.Response.text(400, "Invalid action") }
+    let request = match s.hub.request_id(cmd.index, req.head, rx) {
+        .Ok(value) => value.clone()
+        .Err(code) => { return http.Response.text(code, "Invalid live context") }
+    }
+    let q = parse(s.hub.slots[cmd.index].query) ?? return pulse_http.failure()
+    if input.message == .Rename && input.id != .Some(q.edit) { return http.Response.text(403, "Wrong editor") }
+    let feedback = if input.message == .Create { 4u64 } else if input.message == .Rename { 5u64 } else { 6u64 }
+    let m = s.hub.slots[cmd.index].mount
+    let editor = pulse.Editor { root: feedback, form: if feedback == 5 { q.edit } else { 1 }, record: if feedback == 5 { q.edit } else { 0 } }
+    let result = s.hub.pages.update_editor(m, who, s.now, editor, request, input.version, mut s.models[slot(who)], input, change)
+    if result.status == .Committed { s.hub.private_refresh(cmd.index, feedback) }
+    if s.hub.complete(cmd.index, result, request, base, s.routes, .Some(feedback)) is .Some(reply) { return reply.clone() }
+    if result.status == .Committed || result.status == .Unchanged {
+        let list = project(s.models[slot(who)], q)
+        return redirect(url(base, q, list.page, q.edit))
+    }
+    let routes = s.routes.clone()
+    pulse_http.native(result.status, base, routes) { code => document(mut s, cmd.index, code) }
+}
+
+impl http.StreamHandler for Server {
+    fn check_head(mut s: Self, head: http.RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool { true }
+
+    fn handle(mut s: Self, id: http.ConnId, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
+        let streaming = false
+        let reply = pulse_http.protect(route(mut s, id, mut streaming, req, rx))
+        if streaming {
+            http.begin_event_stream(mut tx, 200, date)
+            return .StartSse { config: pulse_http.stream_config() }
+        }
+        http.write_response(mut tx, move reply, date, close, .Full)
+        .Respond
+    }
+
+    fn on_stream_close(mut s: Self, id: http.ConnId, reason: http.StreamCloseReason) { s.hub.closed(id, s.now) }
+    fn on_upgrade_detach(mut s: Self, move detached: http.DetachedConn) {
+        let _ = http.DetachedConn.into_raw(move detached)
+    }
+}
+
+pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random, std.sys.Fs } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    let routes: Vec<pulse_http.Route> = [
+        .{ name: "boards", prefix: "/boards" }, .{ name: "demo", prefix: "/demo" },
+        .{ name: "script", prefix: "/pulse-v1.js", asset: true }, .{ name: "style", prefix: "/pulse-v1.css", asset: true }
+    ]
+    assert pulse_http.routes_valid(routes)
+    let listener = http.listen_on(0x7f000001, 0)?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let port = std.sys.Net.local_port(listener)?
+    let origin = "http://127.0.0.1:${port}"
+    let s = Server { key: std.sys.Random.bytes(32)?, routes: move routes,
+        policy: .{ origin: origin.clone(), production: false, guest: true },
+        hub: pulse_http.typed_hub<Topic>(pulse.Pages.new(128, 300000, 30000)),
+        script: std.sys.Fs.read_text("pulse.js")?, style: std.sys.Fs.read_text("pulse.css")? }
+    if !s.policy.valid() { return }
+    let raw = listener.borrow().raw_fd()
+    let transport = http.SocketTransport { listener: raw }
+    let reactor = http.Reactor.open(.{ max_body: 8192 }, raw, 128)?
+    defer reactor.close_sockets(transport)
+    let clock = http.DateCache.new()
+    std.sys.Stdio.write_out(std.bytes.of_str("${origin}/boards/7\n"))?
+    while !reactor.is_drained() {
+        if s.hub.index.busy() { reactor.wait_capped(clock.now().ms, 0)? }
+        else { reactor.wait(clock.now().ms)? }
+        let now = clock.now()
+        s.now = now.ms
+        reactor.dispatch_stream_sockets(transport, mut s, now)?
+        let models = s.models.clone()
+        s.hub.flush(mut reactor, transport, now.ms, allowed, { who => models[slot(who)].version }) { b, move ctx =>
+            view(mut b, ctx, models[slot(ctx.scope)])
+        }
+    }
+}

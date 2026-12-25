@@ -1,0 +1,37 @@
+namespace client
+
+@derive(Copy, Eq)
+enum Resource { Board(u64), Seat(u64) }
+
+fn viewer(route: u64, tenant: u64) -> pulse.Scope {
+    pulse.Scope { session: 11, principal: 2, tenant, route, build: 1 }
+}
+
+test "typed resources" {
+    let a = viewer(100, 1)
+    let change = pulse.interest(a, Resource.Board(7))
+    assert change.matches(a, Resource.Board(7))
+    assert !change.matches(a, Resource.Seat(7))
+
+    let pages = pulse.Pages.new(4, 10, 5)
+    let matches = 0u64
+    // Route 100 and 101 represent two searches on board 7.
+    for scope in [a, viewer(101, 1), viewer(102, 1), viewer(100, 2)] {
+        let board = if scope.route == 102 { 8u64 } else { 7u64 }
+        let .Ok(m) = pages.mount(pages.len()+1, scope, true, 0) { _ => } else { assert false; return }
+        let sc = pulse.screen<Resource>(m)
+        let batch = sc.begin()
+        batch.region(1, 200) { v => v.watch(Resource.Board(board)) }
+        assert sc.install(pages, scope, 0, move batch) is .Ok(_)
+        let .Some(r) = sc.snapshot(pages, scope, 0, 1) else { assert false; return }
+        for watch in r.watches { if change.matches(scope, watch) { matches += 1 } }
+    }
+    assert matches == 2
+}
+
+test "background publisher" {
+    let index = pulse.registry<Resource>()
+    let change = pulse.Publication<Resource> { tenant: 1, topic: Resource.Board(7), version: 3 }
+    index.publish(change)
+    assert !index.busy() && index.advance(1) == 0 && index.len() == 0
+}

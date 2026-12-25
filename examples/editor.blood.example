@@ -1,0 +1,26 @@
+namespace client
+
+fn transition(value: u64, save: bool, who: pulse.Scope) -> pulse.Decision<u64,u64> {
+    if save { return .Commit { model: value + 1, topics: [who.route] } }
+    .Validation { draft: "private", error: "Invalid" }
+}
+
+test "private editors" {
+    let pages = pulse.Pages.new(2, 100, 10)
+    let who = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
+    let .Ok(a) = pages.mount(1, who, true, 0) { _ => } else { assert false; return }
+    let .Ok(b) = pages.mount(2, who, true, 0) { _ => } else { assert false; return }
+    let key = pulse.Editor { root: 5, form: 2, record: 2 }
+    let model = 0u64
+    for _attempt in 0..2 {
+        assert pages.update_editor(a, who, 1, key, "req", .Some(8), mut model, false, transition).status == .Validation
+    }
+    assert pages.update(a, who, 2, mut model, true, transition).status == .Committed
+    let errors = pages.feedback(a, who, 2) ?? { assert false; return }
+    assert errors.len() == 1 && pulse.feedback(errors, key).base == .Some(8)
+    let other = pages.feedback(b, who, 2) ?? { assert false; return }
+    assert other.len() == 0
+    assert pages.update_editor(a, who, 3, key, "save", .Some(8), mut model, true, transition).status == .Committed
+    let cleared = pages.feedback(a, who, 3) ?? { assert false; return }
+    assert cleared.len() == 0
+}

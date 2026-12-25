@@ -11,6 +11,10 @@ pub struct Form {
     id: Option<u64> = .None
     version: Option<u64> = .None
     fields: Vec<TextField> = []
+    protect: bool = false
+    feedback_request: str = ""
+    latest: str = ""
+    current: Option<u64> = .None
 }
 
 fn valid_form<M: Copy>(a: Actions<M>, f: Form) -> bool {
@@ -63,8 +67,14 @@ pub fn View.form<T: Copy + Eq,M: Copy>(mut v: View<T>, a: Actions<M>, f: Form) {
     }
     if v.failure is .Some(_) { return }
     let mount = v.page.wire()
+    let attrs = html_dsl.Attrs.id(prefix)
+    if f.protect {
+        let record = f.id ?? 0
+        attrs = attrs.data("pulse-editor", "${record}").data("pulse-request", f.feedback_request).data("pulse-latest", f.latest)
+        if f.current is .Some(version) { attrs = attrs.data("pulse-current", "${version}") }
+    }
     v.render { doc =>
-        doc.form(.{ method: .Some(.Post), action: .Some(f.action.clone()), attrs: html_dsl.Attrs.id(prefix) }) { h =>
+        doc.form(.{ method: .Some(.Post), action: .Some(f.action.clone()), attrs: attrs.clone() }) { h =>
             hidden(mut h, prefix, "mount", mount)
             hidden(mut h, prefix, "csrf", f.csrf)
             if f.id is .Some(id) { hidden(mut h, prefix, "id", "${id}") }

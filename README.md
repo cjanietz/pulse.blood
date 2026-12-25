@@ -22,6 +22,13 @@ See the [Blood application](examples/live/app.blood.example),
 [wire contract](docs/live.md) and [browser guide](docs/browser.md).
 The guest example is for local development only.
 
+## Try the task board
+
+After preparing the HTTP packages, run `sh tests/board.sh serve`.
+The [board walkthrough](docs/board.md) covers native forms, live filters,
+pagination and simultaneous viewers. Try [concurrent editing](docs/editing.md)
+and the Blood-only Archive extension with the same browser runtime.
+
 ## Try it locally
 
 Use Blood 0.0.20 with its matching `std-store` beside the compiler,
@@ -47,7 +54,7 @@ without a listener. Only preparation needs network access.
 
 [Installation](docs/installation.md) · [Architecture](docs/architecture.md) ·
 [Page lifecycle](docs/lifecycle.md) · [Rendering](docs/rendering.md) ·
-[Forms](docs/forms.md) · [Optional HTTP](docs/http.md)
+[Topics](docs/topics.md) · [Forms](docs/forms.md) · [Optional HTTP](docs/http.md)
 
 [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) ·
 [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
