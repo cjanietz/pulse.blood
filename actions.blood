@@ -1,0 +1,61 @@
+namespace pulse
+
+@derive(Copy, Eq)
+pub enum Status { Committed, Unchanged, Validation, Conflict, Denied, Redirect, Failure, Reconcile, Inactive }
+
+pub struct Outcome<T> {
+    status: Status
+    topics: Vec<T> = []
+    destination: str = ""
+}
+
+// Only Commit carries a replacement model. Other branches discard staged edits.
+pub enum Decision<M,T> {
+    Commit { model: M, topics: Vec<T> }
+    Unchanged
+    Validation { draft: str, error: str }
+    Conflict { draft: str }
+    Denied
+    Redirect { destination: str }
+    Failure
+    Reconcile
+}
+
+fn unique<T: Copy + Eq>(items: Vec<T>) -> Vec<T> {
+    let result: Vec<T> = []
+    for item in items {
+        let found = for other in result { if item == other { break true } } else { false }
+        if !found { result.push(item.clone()) }
+    }
+    move result
+}
+
+pub fn Pages.update<M,Msg,T: Copy + Eq>(mut p: Pages, page: Mount, scope: Scope, now: u64,
+    mut model: M, msg: Msg, handler: (M, Msg, Scope) -> Decision<M,T>) -> Outcome<T> {
+    let i = locate(p, page, scope, now) ?? return Outcome { status: .Inactive }
+    if p.entries[i].serial == 0 { p.entries[i].since = now }
+    let decision = handler(model, msg, scope)
+    match decision {
+        .Commit { model: next, topics } => {
+            model = move next
+            p.entries[i].draft = ""
+            p.entries[i].error = ""
+            Outcome { status: .Committed, topics: unique(topics) }
+        }
+        .Validation { draft, error } => {
+            p.entries[i].draft = move draft
+            p.entries[i].error = move error
+            Outcome { status: .Validation }
+        }
+        .Conflict { draft } => {
+            p.entries[i].draft = move draft
+            p.entries[i].error = "Conflict"
+            Outcome { status: .Conflict }
+        }
+        .Redirect { destination } => Outcome { status: .Redirect, destination: move destination }
+        .Denied => Outcome { status: .Denied }
+        .Failure => Outcome { status: .Failure }
+        .Reconcile => Outcome { status: .Reconcile }
+        .Unchanged => Outcome { status: .Unchanged }
+    }
+}

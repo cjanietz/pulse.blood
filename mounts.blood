@@ -1,0 +1,123 @@
+namespace pulse
+
+// All identifiers are supplied by the host. Route includes canonical parameters.
+@derive(Copy, Eq)
+pub struct Scope {
+    session: u64
+    principal: u64
+    tenant: u64
+    route: u64
+    build: u64
+}
+
+@derive(Copy, Eq)
+pub struct Mount { priv id: u64, priv generation: u64 }
+pub fn Mount.id(m: Mount) -> u64 { m.id }
+pub fn Mount.wire(m: Mount) -> str { "${m.id}-${m.generation}" }
+
+@derive(Copy, Eq)
+pub struct Connection { priv page: Mount, priv serial: u64 }
+
+@derive(Copy, Eq)
+pub enum Refusal { Denied, Capacity, Duplicate, Invalid, Exhausted }
+
+struct Entry {
+    page: Mount
+    scope: Scope
+    since: u64
+    serial: u64 = 0
+    attached: bool = false
+    draft: str = ""
+    error: str = ""
+}
+
+pub struct Pages {
+    capacity: u64
+    idle: u64
+    grace: u64
+    priv entries: Vec<Entry> = []
+    priv generation: u64 = 0
+}
+
+pub fn Pages.len(p: Pages) -> u64 { p.entries.len() }
+
+fn active(p: Pages, e: Entry, now: u64) -> bool {
+    if now < e.since { return false }
+    e.attached || now - e.since < (if e.serial == 0 { p.idle } else { p.grace })
+}
+
+fn locate(p: Pages, page: Mount, scope: Scope, now: u64) -> Option<u64> {
+    for i in 0..p.entries.len() {
+        let e = p.entries[i]
+        if e.page == page && e.scope == scope && active(p, e, now) { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Pages.live(p: Pages, page: Mount, scope: Scope, now: u64) -> bool {
+    locate(p, page, scope, now) is .Some(_)
+}
+
+pub fn Pages.unmount(mut p: Pages, page: Mount) -> bool {
+    for i in 0..p.entries.len() {
+        if p.entries[i].page == page {
+            let _removed = try p.entries.remove(i)
+            return true
+        }
+    }
+    false
+}
+
+pub fn Pages.expire(mut p: Pages, now: u64, cleanup: (Mount) -> ()) {
+    let i = p.entries.len()
+    while i > 0 {
+        i -= 1
+        if !active(p, p.entries[i], now) {
+            let page = p.entries[i].page
+            let _removed = try p.entries.remove(i)
+            cleanup(page)
+        }
+    }
+}
+
+pub fn Pages.mount(mut p: Pages, id: u64, scope: Scope, allowed: bool, now: u64, cleanup: (Mount) -> ()) -> Result<Mount, Refusal> {
+    if !allowed { return .Err(.Denied) }
+    if id == 0 || p.idle == 0 { return .Err(.Invalid) }
+    p.expire(now, cleanup)
+    if p.entries.len() >= p.capacity { return .Err(.Capacity) }
+    for e in p.entries { if e.page.id == id { return .Err(.Duplicate) } }
+    if p.generation == 18446744073709551615u64 { return .Err(.Exhausted) }
+    p.generation += 1
+    let page = Mount { id, generation: p.generation }
+    p.entries.push(Entry { page, scope, since: now })
+    .Ok(page)
+}
+
+pub fn Pages.attach(mut p: Pages, page: Mount, scope: Scope, now: u64) -> Option<Connection> {
+    let i = locate(p, page, scope, now) ?? return .None
+    if p.entries[i].serial == 18446744073709551615u64 { return .None }
+    p.entries[i].serial += 1
+    p.entries[i].attached = true
+    p.entries[i].since = now
+    .Some(Connection { page, serial: p.entries[i].serial })
+}
+
+pub fn Pages.detach(mut p: Pages, token: Connection, now: u64) -> bool {
+    for i in 0..p.entries.len() {
+        if p.entries[i].page == token.page && p.entries[i].serial == token.serial && p.entries[i].attached {
+            p.entries[i].attached = false
+            p.entries[i].since = now
+            return true
+        }
+    }
+    false
+}
+
+pub fn Pages.view<V>(p: Pages, page: Mount, scope: Scope, now: u64, body: (str, str) -> V) -> Option<V> {
+    let i = locate(p, page, scope, now) ?? return .None
+    .Some(body(p.entries[i].draft, p.entries[i].error))
+}
+
+pub fn Pages.new(capacity: u64, idle: u64, grace: u64) -> Pages {
+    Pages { capacity, idle, grace }
+}

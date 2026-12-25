@@ -1,0 +1,129 @@
+namespace pulse
+
+@derive(Copy, Eq)
+enum Example { Reserve, Rename, Complete, Delete }
+
+fn choices() -> Result<Actions<Example>,Invalid> {
+    bindings<Example>([
+        Binding { name: "reserve", guarded: true, message: Example.Reserve },
+        Binding { name: "rename", record: true, guarded: true, fields: ["title"], message: Example.Rename },
+        Binding { name: "complete", record: true, guarded: true, message: Example.Complete },
+        Binding { name: "delete", record: true, guarded: true, message: Example.Delete }
+    ])
+}
+
+fn edit_form(id: u64) -> Form {
+    Form { key: id, action: "/action", csrf: "proof", id: .Some(id), version: .Some(71),
+        choices: [Choice { event: "rename", label: "Save" }],
+        fields: [TextField { name: "title", value: "Milk", label: "Title" }] }
+}
+
+// Read only these fixtures' quoted scalar controls, mirroring a specific submitter.
+fn attr(tag: str, key: str) -> str {
+    let parts = tag.split(" ${key}=\"")
+    if parts.len() != 2 { return "" }
+    parts[1].split("\"")[0].clone()
+}
+
+fn controls(html: str, submit: str) -> Vec<Field> {
+    let pairs: Vec<Field> = []
+    for part in html.split("<") {
+        if !part.starts_with("input ") && !part.starts_with("button ") { continue }
+        let name = attr(part, "name")
+        let value = attr(part, "value")
+        if name == "" || name == "mount" || name == "csrf" { continue }
+        if part.starts_with("button ") && value != submit { continue }
+        pairs.push(Field { name: move name, value: move value })
+    }
+    move pairs
+}
+
+test "native controls" {
+    let .Ok(actions) = choices() else { assert false; return }
+    let p = Pages.new(1, 10, 5)
+    let user = test_viewer()
+    let .Ok(page) = p.mount(6, user, true, 0) { _ => } else { assert false; return }
+    let screen = screen<u64>(page)
+    let reserve = Form { key: 1, action: "/action", csrf: "proof", version: .Some(9),
+        choices: [Choice { event: "reserve", label: "Reserve" }] }
+    let first = screen.begin()
+    first.region(1, 3000) { v => v.form(actions, reserve) }
+    let .Ok(one) = screen.install(p, user, 0, move first) else { assert false; return }
+    assert one.read().contains("method=\"post\"") && one.read().contains("action=\"/action\"")
+    assert one.read().contains("name=\"mount\" value=\"6-1\"") && one.read().contains("name=\"csrf\" value=\"proof\"")
+    let .Ok(r) = actions.decode(controls(one.clone().take(), "")) else { assert false; return }
+    assert r.message == .Reserve && r.version == .Some(9)
+    let next = screen.begin()
+    next.region(1, 3000) { v => v.form(actions, edit_form(7)) }
+    let .Ok(two) = screen.install(p, user, 1, move next) else { assert false; return }
+    let .Ok(edit) = actions.decode(controls(two.clone().take(), "")) else { assert false; return }
+    assert edit.message == .Rename && edit.id == .Some(7) && edit.version == .Some(71)
+    assert edit.fields[0].value == "Milk"
+    let buttons = Form { key: 1, action: "/action", csrf: "proof", id: .Some(7), version: .Some(71),
+        choices: [Choice { event: "complete", label: "Complete" }, Choice { event: "delete", label: "Delete" }] }
+    let last = screen.begin()
+    last.region(1, 3000) { v => v.form(actions, buttons) }
+    let .Ok(three) = screen.install(p, user, 2, move last) else { assert false; return }
+    let pairs = controls(three.clone().take(), "complete")
+    let .Ok(done) = actions.decode(pairs) else { assert false; return }
+    let .Ok(del) = actions.decode(controls(three.clone().take(), "delete")) else { assert false; return }
+    assert done.message == .Complete && del.message == .Delete
+    assert actions.decode(controls(three.clone().take(), "")) is .Err(.Event)
+    pairs.push(field("event", "delete"))
+    assert actions.decode(pairs) is .Err(.Duplicate)
+    for trial in 0..6 {
+        let form = edit_form(8)
+        if trial == 0 { form.csrf = "" }
+        if trial == 1 { form.action = "javascript:alert(1)" }
+        if trial == 2 { form.version = .None }
+        if trial == 3 { form.action = "//example.org" }
+        if trial == 4 { form.id = .None }
+        if trial == 5 { form.fields[0].label = "" }
+        let bad = screen.begin()
+        bad.region(1, 3000) { v => v.form(actions, form) }
+        assert screen.install(p, user, 3, move bad) is .Err(.Invalid)
+    }
+}
+
+test "accessible feedback" {
+    let .Ok(actions) = choices() else { assert false; return }
+    let p = Pages.new(2, 10, 5)
+    let user = test_viewer()
+    let .Ok(page) = p.mount(6, user, true, 0) { _ => } else { assert false; return }
+    let .Ok(other) = p.mount(7, user, true, 0) { _ => } else { assert false; return }
+    let model = 42u64
+    let invalid = p.update(page, user, 1, mut model, Status.Validation, decline)
+    assert invalid.status == .Validation
+    for m in [page, other] {
+        let sc = screen<u64>(m)
+        let data = edit_form(4)
+        let .Some(draft) = p.view(m, user, 1) { d, _ => d.clone() } else { assert false; return }
+        if draft != "" {
+            data.fields[0].value = "${draft} <&>"
+            data.fields[0].error = "Invalid title"
+        }
+        let b = sc.begin()
+        b.region(1, 6000) { v => v.form(actions, data); v.form(actions, edit_form(5)); v.status("Ready") }
+        let .Ok(doc) = sc.install(p, user, 1, move b) else { assert false; return }
+        let id = "pulse-1-f4-text-5-title"
+        assert doc.read().contains("for=\"${id}\"")
+        assert doc.read().contains("id=\"${id}\"")
+        assert doc.read().contains("role=\"status\"")
+        assert doc.read().contains("secret &lt;&amp;&gt;") == (m == page)
+        assert doc.read().contains("aria-invalid=\"true\"") == (m == page)
+        assert doc.read().contains("aria-describedby=\"${id}-error\"") == (m == page)
+        assert doc.read().contains("id=\"${id}-error\"") == (m == page)
+        let corrected = sc.begin()
+        corrected.region(1, 6000) { v => v.form(actions, edit_form(5)); v.form(actions, edit_form(4)) }
+        let .Ok(change) = sc.install(p, user, 2, move corrected) else { assert false; return }
+        assert !change.read().contains("aria-invalid") && !change.read().contains("aria-describedby")
+        for key in [4u64, 5u64] {
+            let uid = "pulse-1-f${key}-text-5-title"
+            assert change.clone().take().split("id=\"${uid}\"").len() == 2
+            assert change.clone().take().split("for=\"${uid}\"").len() == 2
+        }
+        let duplicate = sc.begin()
+        duplicate.region(1, 6000) { v => v.form(actions, data); v.form(actions, data) }
+        assert sc.install(p, user, 3, move duplicate) is .Err(.Duplicate)
+    }
+}

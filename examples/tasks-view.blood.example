@@ -1,0 +1,60 @@
+namespace client
+
+fn task_view(mut batch: pulse.Batch<Topic>, actions: pulse.Actions<Msg>, board: Board, route: u64) {
+    batch.region(10, 16000) { v =>
+        v.watch(.Board { id: route })
+        for row in board.rows {
+            v.form(actions, pulse.Form {
+                key: row.id, action: "/action", csrf: "fixture", id: .Some(row.id),
+                version: .Some(row.version), choices: [pulse.Choice { event: "rename", label: "Save" }],
+                fields: [pulse.TextField { name: "title", label: "Edit title", value: row.title.clone() }]
+            })
+        }
+    }
+    batch.region(20, 500) { v =>
+        v.watch(.Board { id: route })
+        let n = board.rows.len()
+        v.render { h => h.p("${n} tasks") }
+    }
+    batch.region(30, 500) { v => v.status("Ready") }
+}
+
+test "tasks markup" {
+    let a = pulse.Scope { session: 11, principal: 2, tenant: 1, route: 9, build: 1 }
+    let p = pulse.Pages.new(1, 10, 5)
+    let .Ok(page) = p.mount(1, a, true, 0) { _ => } else { assert false; return }
+    let .Ok(actions) = pulse.bindings<Msg>([
+        pulse.Binding { name: "rename", message: Msg.Rename, record: true, guarded: true, fields: ["title"] }
+    ]) else { assert false; return }
+    let board = Board { rows: [Task { id: 2, title: "Coffee" }, Task { id: 7, title: "Tea" }], next: 8 }
+    let screen = pulse.screen<Topic>(page)
+    let batch = screen.begin()
+    task_view(mut batch, actions, board, a.route)
+    let .Ok(doc) = screen.install(p, a, 1, move batch, .Some(20000), false, "Tasks") else { assert false; return }
+    let .Some(list) = screen.snapshot(p, a, 1, 10) else { assert false; return }
+    assert doc.read().contains(list.html.read()) && doc.read().contains("2 tasks")
+    let notice = screen.begin()
+    notice.region(30, 500) { v => v.status("Saved") }
+    let .Ok(saved) = screen.install(p, a, 2, move notice) else { assert false; return }
+    assert saved.read().contains("data-revision=\"2\"") && saved.read().contains("Saved")
+    let .Some(same) = screen.snapshot(p, a, 2, 10) else { assert false; return }
+    assert list.html.read() == same.html.read() && same.revision == 1
+    assert board.rows[0].version == 1
+
+    // Reproduce one edit after the adapter has verified mount and CSRF.
+    assert same.html.read().contains("name=\"id\" value=\"7\"")
+    assert same.html.read().contains("name=\"version\" value=\"1\"")
+    assert same.html.read().contains("name=\"event\" value=\"rename\"")
+    let pairs: Vec<pulse.Field> = [
+        pulse.Field { name: "event", value: "rename" },
+        pulse.Field { name: "id", value: "7" },
+        pulse.Field { name: "version", value: "1" },
+        pulse.Field { name: "title", value: "Green tea" }
+    ]
+    let .Ok(input) = actions.decode(pairs) else { assert false; return }
+    let edit = Edit { action: input.message, id: input.id ?? 0, expected: input.version ?? 0,
+        title: input.fields[0].value.clone() }
+    let outcome = p.update(page, a, 3, mut board, edit, change)
+    assert outcome.status == .Committed && board.rows[1].title == "Green tea"
+    assert board.rows[1].version == 2 && board.rows[0].version == 1
+}

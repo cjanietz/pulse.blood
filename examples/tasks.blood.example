@@ -1,0 +1,64 @@
+namespace client
+
+struct Task { id: u64, title: str, done: bool = false, version: u64 = 1 }
+struct Board { rows: Vec<Task> = [], next: u64 = 1 }
+@derive(Copy)
+enum Msg { Create, Rename, Complete, Reopen, Delete }
+struct Edit { action: Msg, id: u64 = 0, expected: u64 = 0, title: str = "" }
+@derive(Copy, Eq)
+enum Topic { Board { id: u64 } }
+
+fn change(board: Board, edit: Edit, viewer: pulse.Scope) -> pulse.Decision<Board,Topic> {
+    let next = board.clone()
+    if edit.action is .Create || edit.action is .Rename {
+        if edit.title.len() == 0 || edit.title.len() > 100 {
+            return .Validation { draft: edit.title.clone(), error: "Use 1 to 100 bytes." }
+        }
+    }
+    if edit.action is .Create {
+        next.rows.push(Task { id: next.next, title: edit.title.clone() })
+        next.next += 1
+    } else {
+        let i = for pos in 0..next.rows.len() {
+            if next.rows[pos].id == edit.id { break pos }
+        } else { return .Conflict { draft: edit.title.clone() } }
+        if next.rows[i].version != edit.expected { return .Conflict { draft: edit.title.clone() } }
+        if edit.action is .Delete {
+            let _row = try next.rows.remove(i)
+        } else {
+            if edit.action is .Rename { next.rows[i].title = edit.title.clone() }
+            else {
+                let desired = edit.action is .Complete
+                if next.rows[i].done == desired { return .Unchanged }
+                next.rows[i].done = desired
+            }
+            next.rows[i].version += 1
+        }
+    }
+    .Commit { model: move next, topics: [.Board { id: viewer.route }] }
+}
+
+test "tasks lifecycle" {
+    let p = pulse.Pages.new(3, 10, 5)
+    let a = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 3, build: 1 }
+    let .Ok(page) = p.mount(1, a, true, 0) { _ => } else { assert false; return }
+    let board = Board {}
+    let created = p.update(page, a, 1, mut board, Edit { action: .Create, title: "Tea" }, change)
+    assert created.status == .Committed && created.topics[0] == .Board { id: 3 }
+    let rename = Edit { action: .Rename, id: 1, expected: 1, title: "Coffee" }
+    assert p.update(page, a, 2, mut board, rename, change).status == .Committed
+    assert board.rows[0].title == "Coffee"
+    let done = Edit { action: .Complete, id: 1, expected: 2 }
+    assert p.update(page, a, 3, mut board, done, change).status == .Committed
+    done.expected = 3
+    let repeated = p.update(page, a, 4, mut board, done, change)
+    assert repeated.status == .Unchanged && repeated.topics.len() == 0
+    assert board.rows[0].version == 3 && board.rows[0].done
+    done.action = .Reopen
+    assert p.update(page, a, 5, mut board, done, change).status == .Committed
+    assert !board.rows[0].done
+    done.expected = 4
+    done.action = .Delete
+    assert p.update(page, a, 6, mut board, done, change).status == .Committed
+    assert board.rows.len() == 0 && p.unmount(page) && p.len() == 0
+}

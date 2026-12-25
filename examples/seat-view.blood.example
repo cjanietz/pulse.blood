@@ -1,0 +1,60 @@
+namespace client
+
+@derive(Copy)
+enum Action { Reserve, Release }
+
+fn seat_view(mut batch: pulse.Batch<Topic>, bindings: pulse.Actions<Action>, seat: Seat, who: pulse.Scope) {
+    batch.region(1, 2000) { v =>
+        v.watch(.Seat)
+        v.render { h => h.h1("The last seat") }
+        if seat.owner == 0 || seat.owner == who.principal {
+            let claim = seat.owner == 0
+            v.form(bindings, pulse.Form {
+                key: 1, action: "/action", csrf: "fixture-${who.session}", version: .Some(seat.version),
+                choices: [pulse.Choice { event: if claim { "reserve" } else { "release" },
+                    label: if claim { "Reserve seat" } else { "Release seat" } }]
+            })
+        } else {
+            v.render { h => h.p("Someone else has the seat.") }
+        }
+    }
+}
+
+test "seat markup" {
+    let .Ok(actions) = pulse.bindings<Action>([
+        pulse.Binding { name: "reserve", message: Action.Reserve, guarded: true },
+        pulse.Binding { name: "release", message: Action.Release, guarded: true }
+    ]) else { assert false; return }
+    let p = pulse.Pages.new(2, 10, 5)
+    let seat = Seat { owner: 1, version: 7 }
+    let .Ok(owner) = p.mount(1, viewer(1), true, 0) { _ => } else { assert false; return }
+    let .Ok(guest) = p.mount(2, viewer(2), true, 0) { _ => } else { assert false; return }
+    for id in 1..3 {
+        let user = viewer(id)
+        let m = if id == 1 { owner } else { guest }
+        let screen = pulse.screen<Topic>(m)
+        let batch = screen.begin()
+        seat_view(mut batch, actions, seat, user)
+        let .Ok(doc) = screen.install(p, user, 1, move batch, .Some(4000)) else { assert false; return }
+        let standalone = pulse.screen<Topic>(m)
+        let part = standalone.begin()
+        seat_view(mut part, actions, seat, user)
+        let .Ok(html) = standalone.install(p, user, 1, move part) else { assert false; return }
+        assert doc.read().contains(html.read())
+        if id == 1 { assert html.read().contains("Release seat") }
+        else { assert !html.read().contains("<form") && !html.read().contains("fixture-1") }
+    }
+
+    let fields: Vec<pulse.Field> = [
+        pulse.Field { name: "event", value: "release" },
+        pulse.Field { name: "version", value: "7" }
+    ]
+    let .Ok(command) = actions.decode(fields) else { assert false; return }
+    let expected = command.version ?? 0
+    let msg = match command.message {
+        .Reserve => Msg.Reserve { expected }
+        .Release => Msg.Release { expected }
+    }
+    assert p.update(owner, viewer(1), 2, mut seat, msg, change).status == .Committed
+    assert seat.owner == 0 && seat.version == 8
+}

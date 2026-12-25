@@ -1,0 +1,36 @@
+namespace client
+
+struct Model { title: str = "Tea" }
+enum Msg { Rename { id: u64, expected: u64 } }
+enum Topic { Board }
+enum Failure { Conflict }
+
+fn update(mut model: Model, msg: Msg, title: str) -> Result<Topic, Failure> {
+    match msg {
+        .Rename { id, expected } => {
+            if id != 3 || expected != 7 { return .Err(.Conflict) }
+            model.title = title.clone()
+            .Ok(.Board)
+        }
+    }
+}
+
+trait Preview<M> { fn label(page: Self, model: M) -> str }
+struct Task {}
+impl Preview<Model> for Task {
+    fn label(page: Self, model: Model) -> str { model.title.clone() }
+}
+fn preview<M,P: Preview<M>>(page: P, model: M) -> str { page.label(model) }
+
+fn audit(model: Model) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str(model.title))?
+}
+
+test "probe task" {
+    let model = Model {}
+    assert update(mut model, .Rename { id: 3, expected: 7 }, "A & B") is .Ok(.Board)
+    let .Ok(card) = pulse.fragment(100) { h => h.p(preview(Task {}, model)) } else { assert false; return }
+    let .Ok(doc) = html_dsl.fragment { h => h.insert(card) } else { assert false; return }
+    assert doc.read() == "<p>A &amp; B</p>"
+    assert model.title == "A & B"
+}

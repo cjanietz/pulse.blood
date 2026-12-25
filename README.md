@@ -1,24 +1,37 @@
 # pulse.blood
 
-Pulse is a Blood library for server-driven web applications, currently in
-development. Version `0.1.0` exposes one function, `pulse.version() -> str`.
-It returns `"0.1.0"` without dependencies or host capability grants.
+Build server-driven pages in Blood with typed actions and checked HTML.
+Pulse 0.1.0 is a development package. The core needs no host grants.
+It provides page state, typed transitions, named regions and native forms.
+The optional HTTP package currently converts completed HTML into responses.
+Request handling, event streams and browser synchronization are planned.
 
-Typed actions, HTML rendering, HTTP delivery and live page updates are planned.
-
-## Try the package locally
+## Try it locally
 
 Use Blood 0.0.20 with its matching `std-store` beside the compiler,
-Clang 16 or newer and POSIX sh. The reference environment is macOS on
-Apple silicon. From the checkout root, run
+Clang 16+, Git and POSIX sh. The reference host is macOS arm64.
+From the checkout root, fetch the locked renderer and try the examples.
 
 ```sh
+sh tests/prepare.sh
 sh tests/consumer.sh
+sh tests/lifecycle.sh
+sh tests/render.sh
 ```
 
-The runner compiles the [version example](examples/basic.blood.example)
-in a temporary client with `caps: []`. Look for
-`picked=1 executed=1 passed=1`. The workspace is removed on exit.
+The [version client](examples/basic.blood.example) checks that
+`pulse.version()` returns `"0.1.0"`. Each named example should report
+`picked=1 executed=1 passed=1`. The clients run in disposable workspaces
+without a listener. Only preparation needs network access.
+
+| Application | Transitions | Checked views |
+|---|---|---|
+| Seat reservation | [Owner and conflicting claims](examples/seat.blood.example) | [Personalized controls](examples/seat-view.blood.example) |
+| Task board | [Create, rename, complete, reopen and delete](examples/tasks.blood.example) | [List, count and notice](examples/tasks-view.blood.example) |
+
+[Installation](docs/installation.md) · [Architecture](docs/architecture.md) ·
+[Page lifecycle](docs/lifecycle.md) · [Rendering](docs/rendering.md) ·
+[Forms](docs/forms.md) · [Optional HTTP](docs/http.md)
 
 [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) ·
 [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

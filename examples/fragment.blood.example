@@ -1,0 +1,7 @@
+namespace client
+
+test "shared builder" {
+    let .Ok(card) = pulse.fragment(100) { h => h.p("A & B") } else { assert false; return }
+    let .Ok(page) = html_dsl.fragment { h => h.insert(card) } else { assert false; return }
+    assert page.read() == "<p>A &amp; B</p>"
+}

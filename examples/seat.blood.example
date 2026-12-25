@@ -1,0 +1,55 @@
+namespace client
+
+struct Seat { owner: u64 = 0, version: u64 = 0 }
+enum Msg { Reserve { expected: u64 }, Release { expected: u64 } }
+@derive(Copy, Eq)
+enum Topic { Seat }
+
+fn change(s: Seat, msg: Msg, viewer: pulse.Scope) -> pulse.Decision<Seat,Topic> {
+    let next = s.clone()
+    match msg {
+        .Reserve { expected } => {
+            if s.owner != 0 || expected != s.version { return .Conflict { draft: "" } }
+            next.owner = viewer.principal
+        }
+        .Release { expected } => {
+            if s.owner != viewer.principal { return .Denied }
+            if expected != s.version { return .Conflict { draft: "" } }
+            next.owner = 0
+        }
+    }
+    next.version += 1
+    .Commit { model: move next, topics: [.Seat, .Seat] }
+}
+
+fn viewer(user: u64) -> pulse.Scope {
+    pulse.Scope { session: user, principal: user, tenant: 1, route: 1, build: 1 }
+}
+
+test "seat lifecycle" {
+    let p = pulse.Pages.new(2, 20, 5)
+    let s = Seat {}
+    let a = viewer(1)
+    let b = viewer(2)
+    assert p.mount(1, a, false, 0) { _ => } is .Err(.Denied)
+    assert p.len() == 0
+    let .Ok(one) = p.mount(1, a, true, 0) { _ => } else { assert false; return }
+    let .Ok(two) = p.mount(2, b, true, 0) { _ => } else { assert false; return }
+    assert p.view(one, a, 1) { _, _ => s.owner } == .Some(0)
+    let reserve = Msg.Reserve { expected: 0 }
+    let won = p.update(one, a, 2, mut s, reserve, change)
+    assert won.status == .Committed && won.topics.len() == 1 && won.topics[0] == .Seat
+    assert p.update(two, b, 2, mut s, reserve, change).status == .Conflict
+    assert p.view(one, a, 3) { _, _ => s.owner } == .Some(1)
+    assert s.version == 1
+    let release = Msg.Release { expected: 1 }
+    assert p.update(two, b, 4, mut s, release, change).status == .Denied
+    assert p.update(one, a, 4, mut s, release, change).status == .Committed
+    assert s.owner == 0 && s.version == 2
+    assert p.unmount(one)
+    let result: pulse.Outcome<Topic> = p.update(one, a, 5, mut s, reserve) { current, msg, user =>
+        assert false
+        change(current, msg, user)
+    }
+    assert result.status == .Inactive
+}

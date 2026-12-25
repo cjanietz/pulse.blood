@@ -21,8 +21,8 @@ jobs:
         suite: >-
           ${{ fromJSON(
             github.event_name == 'schedule' && '["asan", "ubsan"]' ||
-            github.event_name == 'workflow_dispatch' && '["verify", "asan", "ubsan"]' ||
-            '["verify"]'
+            github.event_name == 'workflow_dispatch' && '["verify", "http", "asan", "ubsan"]' ||
+            '["verify", "http"]'
           ) }}
     steps:
       - uses: actions/checkout@v4
@@ -41,11 +41,26 @@ jobs:
           tar -xzf blood.tar.gz -C toolchain
           test -f toolchain/std-store/sysroot.k2
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - name: Prepare locked packages
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          if [ "$SUITE" = http ]; then
+            sh tests/http.sh fetch
+          else
+            sh tests/prepare.sh
+          fi
+      - name: Adapter and grant controls
+        if: matrix.suite == 'http'
+        run: sh tests/http.sh test
       - name: Verify package and consumer
         if: matrix.suite == 'verify'
         run: sh tests/verify.sh
+      - name: Install disposable Git revision
+        if: matrix.suite == 'verify'
+        run: sh tests/install.sh
       - name: Run sanitizer
-        if: matrix.suite != 'verify'
+        if: matrix.suite == 'asan' || matrix.suite == 'ubsan'
         env:
           SUITE: ${{ matrix.suite }}
           BLOOD_NO_VERDICT_CACHE: '1'

@@ -1,0 +1,134 @@
+namespace pulse
+
+fn test_viewer() -> Scope {
+    Scope { session: 11, principal: 2, tenant: 3, route: 4, build: 5 }
+}
+
+test "mount scope" {
+    let p = Pages.new(1, 10, 5)
+    let s = test_viewer()
+    assert p.mount(0, s, true, 0) { _ => } is .Err(.Invalid)
+    let .Ok(page) = p.mount(41, s, true, 0) { _ => } else { assert false; return }
+    for field in 0..5 {
+        let other = test_viewer()
+        if field == 0 { other.session += 1 }
+        if field == 1 { other.principal += 1 }
+        if field == 2 { other.tenant += 1 }
+        if field == 3 { other.route += 1 }
+        if field == 4 { other.build += 1 }
+        assert !p.live(page, other, 1)
+        assert p.view(page, other, 1) { _, _ => true } is .None
+        assert p.attach(page, other, 1) is .None
+    }
+    assert p.live(page, s, 9)
+    assert !p.live(page, s, 10) && !p.live(page, s, 11)
+    assert p.attach(page, s, 10) is .None
+    let cancelled = 0u64
+    let .Ok(next) = p.mount(41, s, true, 10) { old =>
+        assert old == page
+        cancelled += 1
+    } else { assert false; return }
+    assert page.wire() != next.wire()
+    assert page != next && !p.live(page, s, 10)
+    assert p.live(next, s, 10) && cancelled == 1
+    assert !p.unmount(page)
+}
+
+test "mount grace" {
+    let p = Pages.new(1, 10, 5)
+    let s = test_viewer()
+    let .Ok(page) = p.mount(7, s, true, 1) { _ => } else { assert false; return }
+    let .Some(first) = p.attach(page, s, 2) else { assert false; return }
+    let .Some(second) = p.attach(page, s, 3) else { assert false; return }
+    assert !p.detach(first, 4)
+    assert p.live(page, s, 30)
+    assert p.detach(second, 30)
+    assert !p.detach(second, 31)
+    assert p.mount(8, s, true, 32) { _ => } is .Err(.Capacity)
+    let .Some(third) = p.attach(page, s, 34) else { assert false; return }
+    assert p.detach(third, 35)
+    assert p.live(page, s, 39)
+    assert p.attach(page, s, 40) is .None
+    assert !p.live(page, s, 41)
+    let jobs: Vec<u64> = [page.id(), 99]
+    let cleanup = 0u64
+    p.expire(41) { m =>
+        if jobs[0] == m.id() { let _job = try jobs.remove(0) }
+        cleanup += 1
+    }
+    p.expire(42) { _ => cleanup += 1 }
+    assert !p.unmount(page) && !p.detach(third, 42)
+    assert p.len() == 0 && cleanup == 1 && jobs.len() == 1 && jobs[0] == 99
+}
+
+@derive(Copy, Eq)
+enum Command { Rename, Release }
+fn field(k: str, v: str) -> Field { Field { name: k.clone(), value: v.clone() } }
+
+test "typed bindings" {
+    let rename = Binding { name: "rename", message: Command.Rename, record: true, guarded: true, fields: ["title"] }
+    assert bindings<Command>([rename.clone(), rename.clone()]) is .Err(.Binding)
+    let .Ok(actions) = bindings<Command>([move rename]) else { assert false; return }
+    let valid: Vec<Field> = [field("event", "rename"), field("id", "3"), field("version", "4"), field("title", "")]
+    let .Ok(edit) = actions.decode(valid) else { assert false; return }
+    assert edit.message == .Rename && edit.id == .Some(3) && edit.version == .Some(4)
+    assert edit.fields.len() == 1 && edit.fields[0].value == ""
+    let calls = 0u64
+    for i in 0..7 {
+        let data = valid.clone()
+        if i == 0 { data[0].value = "unknown" }
+        if i == 1 { data[1].value = "18446744073709551616" }
+        if i == 2 { data.push(field("viewer", "2")) }
+        if i == 3 { data.push(field("title", "duplicate")) }
+        if i == 4 { let _removed = data.remove(3)? }
+        if i == 5 { data[2].value = "bad" }
+        if i == 6 { data[3].value = "Coffee" }
+        if actions.decode(data) is .Ok(input) {
+            assert input.fields[0].value == "Coffee"
+            calls += 1
+        }
+    }
+    assert calls == 1
+}
+
+fn decline(model: u64, mode: Status, viewer: Scope) -> Decision<u64,u64> {
+    let staged = model + 1
+    assert staged == 43 && viewer.principal == 2
+    match mode {
+        .Validation => .Validation { draft: "secret", error: "bad" }
+        .Conflict => .Conflict { draft: "secret" }
+        .Denied => .Denied
+        .Redirect => .Redirect { destination: "/safe" }
+        .Failure => .Failure
+        _ => .Reconcile
+    }
+}
+
+test "private outcomes" {
+    let pages = Pages.new(3, 10, 5)
+    let a = test_viewer()
+    let b = test_viewer()
+    b.principal = 42
+    let .Ok(first) = pages.mount(1, a, true, 0) { _ => } else { assert false; return }
+    let .Ok(tab) = pages.mount(2, a, true, 0) { _ => } else { assert false; return }
+    let .Ok(other) = pages.mount(3, b, true, 0) { _ => } else { assert false; return }
+    let model = 42u64
+    let lost = 0u64
+    let cases: Vec<Status> = [.Validation, .Conflict, .Denied, .Redirect, .Failure, .Reconcile]
+    for mode in cases {
+        let out = pages.update(first, a, 1, mut model, mode) { current, requested, viewer =>
+            if requested == .Reconcile { lost += 1 }
+            decline(current, requested, viewer)
+        }
+        assert out.status == mode && out.topics.len() == 0 && model == 42
+        if mode == .Redirect { assert out.destination == "/safe" } else { assert out.destination == "" }
+        if mode == .Validation || mode == .Conflict {
+            assert pages.view(first, a, 1) { draft, error => draft == "secret" && error != "" } == .Some(true)
+        }
+        assert pages.view(tab, a, 1) { d, e => d == "" && e == "" } == .Some(true)
+        assert pages.view(other, b, 1) { d, e => d == "" && e == "" } == .Some(true)
+    }
+    assert lost == 1
+    assert pages.update(first, b, 1, mut model, Status.Denied, decline).status == .Inactive
+    assert pages.live(first, a, 10) && !pages.live(first, a, 11)
+}

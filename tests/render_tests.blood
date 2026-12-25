@@ -1,0 +1,139 @@
+namespace pulse
+
+test "region watches" {
+    let p = Pages.new(1, 10, 5)
+    let s = test_viewer()
+    let .Ok(page) = p.mount(1, s, true, 0) { _ => } else { assert false; return }
+    let screen = screen<u64>(page)
+    let first = screen.begin()
+    let calls = 0u64
+    first.region(1, 500) { v =>
+        calls += 1
+        v.watch(1)
+        v.watch(2)
+        v.render { h => h.p("A & B") }
+    }
+    first.region(2, 500) { v => v.watch(4); v.claim("count") }
+    let .Ok(doc) = screen.install(p, s, 0, move first, .Some(2000)) else { assert false; return }
+    let .Some(list) = screen.snapshot(p, s, 0, 1) else { assert false; return }
+    assert calls == 1 && doc.read().contains(list.html.read())
+    assert list.html.read() == "<div id=\"pulse-1\" data-revision=\"1\"><p>A &amp; B</p></div>"
+    let late = screen.begin()
+    late.region(1, 500) { v => v.watch(99) }
+    let edit = screen.begin()
+    edit.region(1, 500) { v => v.watch(2); v.watch(2); v.watch(3) }
+    let .Ok(result) = screen.install(p, s, 1, move edit) else { assert false; return }
+    assert result.read() == "<div id=\"pulse-1\" data-revision=\"2\"></div>"
+    assert screen.install(p, s, 1, move late) is .Err(.Stale)
+    let .Some(newer) = screen.snapshot(p, s, 1, 1) else { assert false; return }
+    assert newer.watches.len() == 2 && newer.watches[0] == 2 && newer.watches[1] == 3
+    let clear = screen.begin()
+    clear.region(1, 500) { _ => }
+    assert screen.install(p, s, 1, move clear) is .Ok(_)
+    let .Some(empty) = screen.snapshot(p, s, 1, 1) else { assert false; return }
+    assert empty.watches.len() == 0
+    let .Some(count) = screen.snapshot(p, s, 1, 2) else { assert false; return }
+    assert count.watches[0] == 4 && count.revision == 1
+    let collision = screen.begin()
+    collision.region(1, 500) { v => v.claim("count") }
+    assert screen.install(p, s, 1, move collision) is .Err(.Duplicate)
+    let stale = screen.begin()
+    stale.region(1, 500) { v => v.watch(99) }
+    p.expire(10) { _ => }
+    assert screen.install(p, s, 10, move stale) is .Err(.Stale)
+    assert screen.snapshot(p, s, 10, 1) is .None
+}
+
+test "atomic regions" {
+    let p = Pages.new(1, 10, 5)
+    let s = test_viewer()
+    let .Ok(page) = p.mount(1, s, true, 0) { _ => } else { assert false; return }
+    let screen = screen<u64>(page)
+    let first = screen.begin()
+    first.region(1, 500) { v => v.watch(1) }
+    let .Ok(initial) = screen.install(p, s, 1, move first) else { assert false; return }
+    for trial in 0..3 {
+        let b = screen.begin()
+        b.region(1, 500) { v => v.watch(2); v.claim("candidate") }
+        let later = false
+        b.region(if trial == 0 { 1 } else { 2 }, if trial == 1 { 2 } else { 500 }) { v =>
+            v.render { h => h.p("overflow") }
+            v.watch(3)
+            later = true
+        }
+        let result = screen.install(p, s, 1, move b, .Some(5))
+        if trial == 0 { assert result is .Err(.Duplicate) }
+        else { assert later && result is .Err(.Html(_)) }
+        let .Some(saved) = screen.snapshot(p, s, 1, 1) else { assert false; return }
+        assert saved.revision == 1 && saved.html.read() == initial.read() && saved.watches[0] == 1
+        assert screen.snapshot(p, s, 1, 2) is .None
+    }
+    let retry = screen.begin()
+    retry.region(2, 500) { v => v.claim("candidate") }
+    assert screen.install(p, s, 1, move retry) is .Ok(_)
+}
+
+fn bounded(page: Mount, pages: Pages, limit: u64, budget: Option<u64>) -> Result<html_dsl.Html,RenderFailure> {
+    let output = screen<u64>(page)
+    let candidate = output.begin()
+    candidate.region(1, limit) { v =>
+        v.render { h => h.p("茶<&", html_dsl.Attrs.new().title("A & B")) }
+    }
+    output.install(pages, test_viewer(), 1, move candidate, budget)
+}
+
+test "render budgets" {
+    let p = Pages.new(1, 10, 5)
+    let .Ok(page) = p.mount(6, test_viewer(), true, 0) { _ => } else { assert false; return }
+    let .Ok(part) = bounded(page, p, 1000, .None) else { assert false; return }
+    let .Ok(doc) = bounded(page, p, 1000, .Some(2000)) else { assert false; return }
+    assert doc.read().contains(part.read())
+    assert part.read().contains("茶&lt;&amp;") && part.read().contains("title=\"A &amp; B\"")
+    for n in 0..3 {
+        let single = bounded(page, p, part.len() - 1 + n, .None)
+        let full = bounded(page, p, 1000, .Some(doc.len() - 1 + n))
+        if n == 0 {
+            assert single is .Err(.Html(.Limit(.OutputBytes)))
+            assert full is .Err(.Html(.Limit(.OutputBytes)))
+        } else {
+            assert single is .Ok(_) && full is .Ok(_)
+        }
+    }
+}
+
+fn save_number(n: u64, msg: u64, user: Scope) -> Decision<u64,u64> {
+    .Commit { model: n + msg, topics: [user.route] }
+}
+
+test "render recovery" {
+    let p = Pages.new(1, 10, 5)
+    let user = test_viewer()
+    let .Ok(page) = p.mount(6, user, true, 0) { _ => } else { assert false; return }
+    let sc = screen<u64>(page)
+    let .Ok(wrong) = html_dsl.document { h => h.p("bad nesting") } else { assert false; return }
+    let bad = sc.begin()
+    bad.region(1, 500) { v => v.render { h => h.insert(wrong) }; v.watch(99) }
+    assert sc.install(p, user, 1, move bad) is .Err(.Html(.Render(.InvalidContext)))
+    assert sc.snapshot(p, user, 1, 1) is .None
+    let number = 0u64
+    let initial = sc.begin()
+    initial.region(1, 500) { v => v.render { h => h.p("0") }; v.watch(1) }
+    let .Ok(before) = sc.install(p, user, 1, move initial) else { assert false; return }
+    let writes = 0u64
+    let saved = p.update(page, user, 2, mut number, 1u64) { old, amount, viewer =>
+        writes += 1
+        save_number(old, amount, viewer)
+    }
+    assert saved.status == .Committed
+    let over = sc.begin()
+    over.region(1, 3) { v => v.watch(2); v.render { h => h.p("too big") } }
+    assert sc.install(p, user, 2, move over, .None, true) is .Err(.Resync)
+    let .Some(prior) = sc.snapshot(p, user, 2, 1) else { assert false; return }
+    assert prior.html.read() == before.read() && prior.watches[0] == 1
+    let recovery = sc.begin()
+    recovery.region(1, 500) { v => v.render { h => h.p("${number}") }; v.watch(2) }
+    let .Ok(after) = sc.install(p, user, 3, move recovery) else { assert false; return }
+    assert writes == 1 && number == 1 && after.read().contains("<p>1</p>")
+    assert p.unmount(page)
+    assert sc.snapshot(p, user, 3, 1) is .None
+}

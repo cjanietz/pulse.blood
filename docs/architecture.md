@@ -1,0 +1,29 @@
+# Application boundaries
+
+Blood 0.0.20 build 9858feae with store c0ae8ad1 supports both named
+dispatch and a generic trait for projections. Prefer named application
+functions for one explicit match over the message enum. The seat and
+task probes in [experiments](../tests/experiments) exercise
+`update(mut model, msg, ...)` returning a typed result, a parameterless
+reserve and a rename carrying ID and expected version. Task also checks
+`Preview<M>` and keeps the Stdio requirement on an application function.
+Use synchronous `pulse.fragment(limit, body)` with a borrowed model.
+Pass finished HTML to `h.insert` and continue reading the model.
+
+Run `sh tests/pages.sh` to reproduce both clients in debug and release.
+The three deliberate failures check the closure diagnostic when storing a
+builder callback, type_mismatch when substituting a topic for a message
+and use_after_move after taking a fragment. A failed prerequisite or
+unrelated diagnostic fails the suite. These probe signatures test the
+compiler and are separate from the supported page operations.
+
+## Implemented calling convention
+
+In the [seat application](../examples/seat.blood.example), the handler
+borrows a model and message, accepts the trusted scope and returns
+`pulse.Decision<Seat,Topic>`. Only Commit carries the replacement state.
+The [seat view](../examples/seat-view.blood.example) uses a typed region
+callback. Passing a second mutable context through a nested builder
+callback produced a `view_escapes` diagnostic on Blood 0.0.20. Instead,
+the view owns the limited builder and exposes it for the duration of a
+`v.render` call. No callbacks survive rendering.

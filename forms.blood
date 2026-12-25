@@ -1,0 +1,90 @@
+namespace pulse
+
+pub struct Choice { event: str, label: str }
+pub struct TextField { name: str, label: str, value: str = "", error: str = "" }
+
+pub struct Form {
+    key: u64
+    action: str
+    csrf: str
+    choices: Vec<Choice>
+    id: Option<u64> = .None
+    version: Option<u64> = .None
+    fields: Vec<TextField> = []
+}
+
+fn valid_form<M: Copy>(a: Actions<M>, f: Form) -> bool {
+    if f.csrf == "" || !f.action.starts_with("/") || f.action.starts_with("//") ||
+        f.action.contains("\\") || f.choices.len() == 0 { return false }
+    let names = Set.new<str>()
+    for choice in f.choices {
+        if choice.label == "" || !names.insert(choice.event.clone()) { return false }
+        let i = a.find(choice.event) ?? return false
+        let b = a.items[i]
+        if b.record != (f.id is .Some(_)) || b.guarded != (f.version is .Some(_)) ||
+            b.fields.len() != f.fields.len() { return false }
+        for key in b.fields {
+            let present = for field in f.fields { if field.name == key { break true } } else { false }
+            if !present { return false }
+        }
+    }
+    true
+}
+
+fn hidden(mut h: html_dsl.Builder, prefix: str, name: str, value: str) {
+    h.input("${prefix}-${name}", .Hidden, .{ name: .Some(name.clone()), value: .Some(value.clone()) })
+}
+
+fn text_input(mut h: html_dsl.Builder, id: str, field: TextField) {
+    let attrs = html_dsl.Attrs.new()
+    h.label(id, field.label)
+    if field.error != "" {
+        let issue = "${id}-error"
+        h.p(field.error, html_dsl.Attrs.id(issue).role("alert"))
+        attrs = attrs.aria_invalid(.True).aria_describedby([issue.clone()])
+    }
+    h.input(id, .Text, .{ name: .Some(field.name.clone()), value: .Some(field.value.clone()), attrs: move attrs })
+}
+
+pub fn View.form<T: Copy + Eq,M: Copy>(mut v: View<T>, a: Actions<M>, f: Form) {
+    if !valid_form(a, f) { v.failure = .Some(.Invalid); return }
+    let prefix = "pulse-${v.key}-f${f.key}"
+    v.claim(prefix)
+    v.claim("${prefix}-mount")
+    v.claim("${prefix}-csrf")
+    if f.id is .Some(_) { v.claim("${prefix}-id") }
+    if f.version is .Some(_) { v.claim("${prefix}-version") }
+    if f.choices.len() == 1 { v.claim("${prefix}-event") }
+    for field in f.fields {
+        if field.label == "" { v.failure = .Some(.Invalid); return }
+        let id = "${prefix}-text-${field.name.len()}-${field.name}"
+        v.claim(id)
+        if field.error != "" { v.claim("${id}-error") }
+    }
+    if v.failure is .Some(_) { return }
+    let mount = v.page.wire()
+    v.render { doc =>
+        doc.form(.{ method: .Some(.Post), action: .Some(f.action.clone()), attrs: html_dsl.Attrs.id(prefix) }) { h =>
+            hidden(mut h, prefix, "mount", mount)
+            hidden(mut h, prefix, "csrf", f.csrf)
+            if f.id is .Some(id) { hidden(mut h, prefix, "id", "${id}") }
+            if f.version is .Some(version) { hidden(mut h, prefix, "version", "${version}") }
+            if f.choices.len() == 1 { hidden(mut h, prefix, "event", f.choices[0].event) }
+            for field in f.fields {
+                text_input(mut h, "${prefix}-text-${field.name.len()}-${field.name}", field)
+            }
+            for choice in f.choices {
+                if f.choices.len() == 1 { h.button(choice.label, .{ kind: .Some(.Submit) }) }
+                else {
+                    h.button(choice.label, .{ kind: .Some(.Submit), name: .Some("event"), value: .Some(choice.event.clone()) })
+                }
+            }
+        }
+    }
+}
+
+pub fn View.status<T: Copy + Eq>(mut v: View<T>, message: str) {
+    let id = "pulse-${v.key}-status"
+    v.claim(id)
+    v.render { h => h.p(message, html_dsl.Attrs.id(id).role("status")) }
+}

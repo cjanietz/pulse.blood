@@ -1,0 +1,6 @@
+namespace pulse
+
+// Finish the caller's synchronous view without exposing unfinished bytes.
+pub fn fragment(limit: u64, body: (mut html_dsl.Builder) -> ()) -> Result<html_dsl.Html, html_dsl.LimitedError> {
+    html_dsl.fragment_limited(.{ max_output_bytes: limit }, body)
+}

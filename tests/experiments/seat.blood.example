@@ -1,0 +1,29 @@
+namespace client
+
+struct Model { held: bool = false }
+enum Msg { Reserve }
+enum Topic { Seat }
+enum Failure { Taken }
+
+fn update(mut model: Model, msg: Msg) -> Result<Topic, Failure> {
+    match msg {
+        .Reserve => {
+            if model.held { return .Err(.Taken) }
+            model.held = true
+            .Ok(.Seat)
+        }
+    }
+}
+
+fn view(mut h: html_dsl.Builder, model: Model) {
+    if model.held { h.p("Held") }
+}
+
+test "probe seat" {
+    let model = Model {}
+    assert update(mut model, .Reserve) is .Ok(.Seat)
+    assert update(mut model, .Reserve) is .Err(.Taken)
+    let .Ok(card) = pulse.fragment(100) { h => view(mut h, model) } else { assert false; return }
+    assert card.read() == "<p>Held</p>"
+    assert model.held
+}

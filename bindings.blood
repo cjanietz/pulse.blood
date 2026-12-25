@@ -1,0 +1,71 @@
+namespace pulse
+
+pub struct Field { name: str, value: str }
+
+pub struct Binding<M: Copy> {
+    name: str
+    message: M
+    record: bool = false
+    guarded: bool = false
+    fields: Vec<str> = []
+}
+
+pub struct Input<M: Copy> {
+    message: M
+    id: Option<u64> = .None
+    version: Option<u64> = .None
+    fields: Vec<Field> = []
+}
+
+@derive(Copy, Eq)
+pub enum Invalid { Binding, Duplicate, Event, Field, Number }
+
+pub struct Actions<M: Copy> { priv items: Vec<Binding<M>> }
+
+fn reserved(name: str) -> bool {
+    name == "" || name == "id" || name == "event" || name == "version" || name == "csrf" || name == "mount"
+}
+
+pub fn bindings<M: Copy>(move items: Vec<Binding<M>>) -> Result<Actions<M>, Invalid> {
+    let events = Set.new<str>()
+    for item in items {
+        if item.name == "" || !events.insert(item.name.clone()) { return .Err(.Binding) }
+        let fields = Set.new<str>()
+        for key in item.fields {
+            if reserved(key) || !fields.insert(key.clone()) { return .Err(.Binding) }
+        }
+    }
+    .Ok(Actions { items: move items })
+}
+
+pub fn Actions.find<M: Copy>(a: Actions<M>, name: str) -> Option<u64> {
+    for i in 0..a.items.len() { if a.items[i].name == name { return .Some(i) } }
+    .None
+}
+
+pub fn Actions.decode<M: Copy>(a: Actions<M>, pairs: [Field]) -> Result<Input<M>, Invalid> {
+    let seen = Set.new<str>()
+    let event = ""
+    for pair in pairs {
+        if !seen.insert(pair.name.clone()) { return .Err(.Duplicate) }
+        if pair.name == "event" { event = pair.value.clone() }
+    }
+    let i = a.find(event) ?? return .Err(.Event)
+    let binding = a.items[i]
+    let input = Input { message: binding.message.clone() }
+    for pair in pairs {
+        if pair.name == "event" { continue }
+        if pair.name == "id" && binding.record {
+            input.id = .Some(std.num.parse_u64(pair.value) ?? return .Err(.Number))
+        } else if pair.name == "version" && binding.guarded {
+            input.version = .Some(std.num.parse_u64(pair.value) ?? return .Err(.Number))
+        } else {
+            let known = for key in binding.fields { if key == pair.name { break true } } else { false }
+            if !known { return .Err(.Field) }
+            input.fields.push(pair.clone())
+        }
+    }
+    if binding.record != (input.id is .Some(_)) || binding.guarded != (input.version is .Some(_)) ||
+        binding.fields.len() != input.fields.len() { return .Err(.Field) }
+    .Ok(move input)
+}

@@ -68,7 +68,7 @@ toolchain check uses `realpath` to follow the Blood installer's symlink
 and checks the SHA-256 of `std-store/sysroot.k2` against the pinned
 macOS arm64 distribution.
 
-From the project root run
+Prepare the locked renderer once with `sh tests/prepare.sh`. From the project root run
 
 ```sh
 sh tests/verify.sh
@@ -77,10 +77,12 @@ sh tests/verify.sh
 The script checks the toolchain and manifest, runs `blood check` and
 `blood lint`, then runs the named package test in debug and release
 and the [example](../examples/basic.blood.example) in an independent
-client. Expect three summaries with `picked=1 executed=1 passed=1`.
+client. Expect individual summaries with `picked=1 executed=1 passed=1`.
+The verifier also checks eleven Pulse tests in each mode, independent
+seat and board examples and compiler rejection controls.
 Verdict caching is disabled so a repeat run must still execute the tests.
 No dependency fetch, Git checkout, planning tools or network access
-are needed once the toolchain is installed.
+are needed once the toolchain and dependencies are prepared.
 
 For a failed check, inspect the first diagnostic. A missing test, an
 unexpected summary or a version mismatch fails verification. To isolate
@@ -89,7 +91,7 @@ the client, run `sh tests/consumer.sh`.
 ## Sanitizers and CI
 
 Run the two native sanitizer checks independently from the project root.
-Each command should execute one passing package test.
+Each command should execute the full test selection, including renderer tests.
 
 ```sh
 export BLOOD_NO_VERDICT_CACHE=1
@@ -101,6 +103,6 @@ The [CI workflow](../.github/workflows/ci.yml) verifies the Blood archive
 checksum before extracting the compiler and standard store on macOS 15
 arm64. Pull requests and pushes to main run the same verification script
 as local development. The weekly schedule runs both sanitizer jobs.
-Manual dispatch selects all three jobs. Each reports its own outcome
+Manual dispatch selects all four jobs. Pull requests, pushes and manual dispatch also run the [HTTP fixture](http.md) independently and `sh tests/install.sh` in the verification job. The latter requires Git and network access to prepare the first disposable installation. The second runs offline. Each reports its own outcome
 even if another fails. Local runs exercise the commands independently of
 the hosted runner.

@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 export BLOOD_NO_VERDICT_CACHE=1
+export GIT_ALLOW_PROTOCOL=file
 
 sh tests/toolchain.sh
 if ! grep -Eq '^[[:space:]]*name:[[:space:]]*"pulse"[[:space:]]*$' package.blood ||
@@ -10,8 +11,16 @@ if ! grep -Eq '^[[:space:]]*name:[[:space:]]*"pulse"[[:space:]]*$' package.blood
     exit 1
 fi
 
+sh tests/consumer.sh
 blood check
 blood lint
 sh tests/run-one.sh 'pulse.pulse package version'
 sh tests/run-one.sh 'pulse.pulse package version' --release
-sh tests/consumer.sh
+sh tests/pages.sh
+for mode in --dev --release; do
+    result=$(blood test "$mode" -k 'pulse.') || { echo "$result"; exit 1; }
+    echo "$result"
+    echo "$result" | grep -q 'picked=11 executed=11 passed=11 failed=0 skipped=0 refused=0'
+    sh tests/lifecycle.sh "$mode"
+    sh tests/render.sh "$mode"
+done
