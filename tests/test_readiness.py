@@ -40,6 +40,20 @@ class Evidence(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Manual"):
                 r.manual()
             example = r.template()
+            path = r.OUT/"manual.json"
+            for engine in example["engines"].values():
+                self.assertNotIn("speech", engine)
+                ime = engine["ime"]
+                ime["tool"] = "control"
+                ime["steps"] = dict.fromkeys(ime["steps"], "pass")
+            r.save(path, example)
+            self.assertEqual(r.manual(), r.digest(path))
+            for engine in example["engines"].values():
+                ime = engine.pop("ime")
+                r.save(path, example)
+                with self.assertRaisesRegex(ValueError, "Manual IME"):
+                    r.manual()
+                engine["ime"] = ime
             example["source"] = "previous"
             r.save(r.OUT/"manual.json", example)
             with self.assertRaises(SystemExit):

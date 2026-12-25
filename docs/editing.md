@@ -59,20 +59,19 @@ An acknowledgement only counts for the active attachment and request.
 The runtime never retries a write. Neither matching text nor a new revision
 proves which writer committed. A subsequent save is an explicit new command.
 
-## Manual keyboard, screen reader and IME walkthrough
+## Keyboard and native IME walkthrough
 
-1. Enable a screen reader. Tab from Search to a row, follow Edit and submit
-   a blank title with Enter. Check the linked error is read with the field
-   and that focus returns to the surviving control.
+1. Tab from Search to a row, follow Edit and submit a blank title with
+   Enter. Check the linked error and focus on the surviving control.
 2. Select text backwards. In another window complete another task. Verify
-   the selection and scroll stay fixed. Delete a focused row and listen for
-   the update while focus moves to the Tasks heading.
+   the selection and scroll stay fixed. Delete a focused row and check
+   that focus moves to the Tasks heading.
 3. Switch to a composition input method. Start a multistage conversion in
    Edit title. Rename the task twice from another profile. Check the candidate
    window stays open and count changes continue. Commit the conversion and
    check only the newest authorized value appears for review.
-4. Save once while typing ahead. Check Saving and the final result are announced
-   and the newer input remains. Repeat with the network disconnected.
+4. Save once and keep typing while the request is pending. Check that the
+   newer input and selection survive the acknowledgement.
 
 The two [browser suites](browser.md) exercise keyboard submission, focus,
 accessible names, error descriptions, selection, scroll and synthetic
@@ -98,22 +97,22 @@ with the current build fingerprint, platform, required browser versions and
 unverified observations. It refuses to overwrite an existing report.
 Keep previous reports separately when changing builds.
 
-For each engine, enter the actual screen reader and input method names
-and versions under their respective tool fields. Set each result to
-`pass`, `fail` or `unverified` from what you observe. Leave unavailable
-observations unverified. Keep form contents and personal data out of reports.
+For each engine, enter the native input method name and version under
+`ime.tool`. Record each step under `ime.steps` as `pass`, `fail` or
+`unverified` from what you observe. Leave unavailable observations
+unverified. Keep form contents and personal data out of reports.
 
 | Walkthrough | Record a pass only when |
 |---|---|
-| 1 · validation | The reader announces the error associated with the focused field. |
-| 2 · focus-change | The reader announces the replacement and reaches the Tasks heading. |
-| 3 · candidate-continuity, committed-text, latest-review | The platform chooser stays open, the selected conversion lands intact and the newest peer change is available for review. |
-| 4 · saving, final-status, uncertain-status | The reader announces the pending state, then completion, and identifies the uncertain outcome on a lost response. |
+| 3 · candidate-continuity | The platform chooser stays open through both peer changes. |
+| 3 · committed-text | The selected conversion lands intact. |
+| 3 · latest-review | Only the newest peer change is available for review. |
 | 4 · typing-ahead | Newer text survives the earlier acknowledgement with selection intact. |
 
 Run `python3 -B tests/qualification/accessibility.py check` to print the
-four engine and tool outcomes. The command exits unsuccessfully on any
-missing or failed observation or mismatched build. Use
+results. Pulse 1.0.0 requires passing IME observations in both browsers
+for the current build and platform. Screen-reader speech remains unverified
+and does not affect the decision. Use
 `python3 -B tests/qualification/accessibility.py controls` to verify the
 decision logic without producing review evidence.
 

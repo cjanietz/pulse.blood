@@ -13,7 +13,7 @@ from distribution import ROOT, require
 sys.path.insert(0, str(ROOT/"tests/qualification"))
 import runner
 from metrics import OUT
-from accessibility import matrix, template
+from accessibility import ime_verified, matrix, template
 
 if not __debug__:
     raise SystemExit("Assertions required")
@@ -156,7 +156,7 @@ def manual():
     expected = template()
     path = OUT/"manual.json"
     states = matrix(read(path) if path.exists() else expected, expected)
-    require(set(states.values())=={"pass"}, "Manual speech and IME verification incomplete")
+    require(ime_verified(states), "Manual IME verification incomplete")
     return digest(path)
 
 

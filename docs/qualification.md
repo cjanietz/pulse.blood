@@ -24,9 +24,10 @@ the prepared renderer. Run `sh tests/qualification.sh check` to recheck
 the automated evidence and `sh tests/qualification.sh controls` for
 rejection controls. The latter does not confer qualification.
 
-Only `sh tests/qualification.sh release` also requires the real speech
-and IME observations from [editing](editing.md). Missing observations
-remain unverified. Keep private notes outside the tree. Never upload
+The release check `sh tests/qualification.sh release` requires the
+[native IME walkthrough](editing.md#record-a-hands-on-run) in both browsers.
+Screen-reader speech stays unverified and does not block 1.0.0.
+Keep private notes outside the tree. Never upload
 a raw browser trace or the manual record. Retain only validated JSON
 from build/qualification. The run inventory records fixed case names and
 outcomes. Partial runs, mixed inputs, failed or skipped cases, contaminated

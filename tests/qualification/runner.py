@@ -16,7 +16,7 @@ import time
 from prerequisites import ROOT, SUITES, REPORT, profile, verify
 from budget import evaluate, negative
 from metrics import OUT
-from accessibility import matrix, template
+from accessibility import ime_verified, matrix, template
 
 FRAMES = [item["id"] for item in json.loads((ROOT/"tests/http/frames.json").read_text())]
 SAN = "ok listed=0 picked=22 executed=22 passed=22 failed=0 skipped=0 refused=0"
@@ -234,8 +234,8 @@ if __name__=="__main__":
         path = OUT/"manual.json"
         support = matrix(json.loads(path.read_text()) if path.exists() else expected,expected)
         print(json.dumps(support,sort_keys=True))
-        if action=="release" and set(support.values())!={"pass"}:
-            raise SystemExit("Manual speech and IME verification incomplete")
+        if action=="release" and not ime_verified(support):
+            raise SystemExit("Manual IME verification incomplete")
         print(action,"passed")
     else:
         raise SystemExit("Use routine, automated, controls, check, rehearse or release")

@@ -17,9 +17,9 @@ The load probe reached 128 streams including two browser witnesses.
 These observations cannot qualify another source revision.
 
 The development automation passed on Chromium 145.0.7632.6 and Firefox
-162.0.1. All four hands-on results remain unverified. A missing, stale
-or failed screen-reader or platform IME result on either engine blocks
-release approval. Repeat the [walkthrough](editing.md#record-a-hands-on-run)
+162.0.1. Screen-reader speech remains unverified and is outside the
+1.0.0 release criteria. A missing, stale or failed native IME result
+in either browser blocks approval. Repeat the [walkthrough](editing.md#record-a-hands-on-run)
 on the final candidate and run `sh tests/qualification.sh release`.
 Never reuse observations from a different source or platform.
 

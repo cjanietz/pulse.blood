@@ -85,7 +85,8 @@ def support(documents,data):
         schema=["storage","cluster","production"]),name)
     require(data["browsers"]==VERSIONS and data["manual"]=="unverified",name)
     for field in [data["platform"],data["compiler"],data["store"],data["version"],
-                  *VERSIONS.values(),*data["automation"].values(),"unverified pending release qualification",
+                  *VERSIONS.values(),*data["automation"].values(),"Native IME unverified pending release qualification",
+                  "Screen-reader speech is unverified and outside the 1.0.0 release criteria.",
                   "build 1, protocol 1","local schema 2"]:
         require(field in text,name)
     require(data["protocol"]==data["build"]==1 and data["schema"]==2,name)
