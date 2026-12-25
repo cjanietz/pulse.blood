@@ -1,5 +1,5 @@
 Package {
     name: "pulse"
-    version: "0.1.0"
+    version: "1.0.0"
     deps: [Dep { name: "html_dsl", source: .Git { url: "https://github.com/cjanietz/html.blood.git", rev: "7c51a9fedac03a65240345adcac53cbd93f94d59" }, caps: [] }]
 }

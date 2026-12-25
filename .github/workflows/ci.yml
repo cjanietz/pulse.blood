@@ -12,22 +12,38 @@ permissions:
   contents: read
 
 jobs:
-  checks:
-    name: ${{ matrix.suite }}
+  inventory:
     runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: >-
-          ${{ fromJSON(
-            (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-            '["verify","http","chromium","firefox","storage","cluster","production","docs","conformance","asan","ubsan","measurements"]' ||
-            '["verify","http","chromium","firefox","storage","cluster","production","docs","conformance"]'
-          ) }}
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - id: plan
+        run: |
+          jobs=$(python3 -B tests/readiness.py matrix "$GITHUB_EVENT_NAME" "$GITHUB_REPOSITORY" "$GITHUB_REF")
+          echo "suites=$jobs" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: inventory
+    name: ${{ matrix.suite }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.inventory.outputs.suites) }}
+    env:
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - name: Install Blood 0.0.20 for Apple silicon
         env:
           SHA256: 37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92
@@ -45,80 +61,26 @@ jobs:
         with:
           python-version: '3.11'
       - name: Prepare locked packages
-        env:
-          SUITE: ${{ matrix.suite }}
-        run: |
-          case "$SUITE" in
-            verify|docs|measurements|asan|ubsan) sh tests/prepare.sh ;;
-          esac
-          case "$SUITE" in
-            http|chromium|firefox|production|conformance|docs|measurements) sh tests/http.sh fetch ;;
-          esac
-          case "$SUITE" in
-            storage|cluster|production|measurements) sh tests/storage.sh fetch ;;
-          esac
-          case "$SUITE" in
-            storage|cluster|production|chromium|firefox|conformance|measurements|docs) sh tests/browser.sh fetch ;;
-          esac
-      - name: Durable application and recovery
-        if: matrix.suite == 'storage' || matrix.suite == 'cluster' || matrix.suite == 'production'
-        timeout-minutes: 12
-        run: python3 -B tests/storage/suite.py "${{ matrix.suite }}"
-      - name: Live and native journeys
-        if: matrix.suite == 'chromium' || matrix.suite == 'firefox'
-        timeout-minutes: 12
-        env:
-          PULSE_BROWSER: ${{ matrix.suite }}
-        run: |
-          sh tests/browser.sh test
-          sh tests/board.sh test
-          sh tests/http.sh board-guide-test
-      - name: Guides, public API and migration
-        if: matrix.suite == 'docs'
-        run: |
-          sh tests/docs.sh check
-          sh tests/http.sh migration
-          sh tests/qualification.sh controls
-      - name: Protocol and recovery
-        if: matrix.suite == 'conformance'
-        run: |
-          sh tests/conformance.sh
-          PULSE_BROWSER=firefox sh tests/conformance.sh
-          python3 -B tests/qualification/browser_cleanup.py
-      - name: Automated qualification on the measured host
-        if: matrix.suite == 'measurements'
-        timeout-minutes: 35
-        run: sh tests/qualification.sh automated
-      - name: Filter evidence before retention
-        id: filter
-        if: always() && matrix.suite == 'measurements'
-        run: python3 -B .github/retain.py
-      - uses: actions/upload-artifact@v4
-        if: always() && steps.filter.outcome == 'success'
-        with:
-          name: qualification-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/retained/*.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Adapter and grant controls
-        if: matrix.suite == 'http'
-        run: |
-          sh tests/http.sh test
-          sh tests/http.sh native
-          sh tests/http.sh live
-          sh tests/board.sh native
-          sh tests/http/pressure.sh
-      - name: Verify package and consumer
-        if: matrix.suite == 'verify'
-        run: sh tests/verify.sh
-      - name: Install disposable Git revision
-        if: matrix.suite == 'verify'
-        run: sh tests/install.sh
-      - name: Run sanitizer
-        if: matrix.suite == 'asan' || matrix.suite == 'ubsan'
-        env:
-          SUITE: ${{ matrix.suite }}
-          BLOOD_NO_VERDICT_CACHE: '1'
         run: |
           sh tests/toolchain.sh
-          blood test --"$SUITE"
+          case "$SUITE" in
+            core|docs|distribution|measurements|asan|ubsan) sh tests/prepare.sh ;;
+          esac
+          case "$SUITE" in
+            http|chromium|firefox|production|conformance|docs|measurements|distribution) sh tests/http.sh fetch ;;
+          esac
+          case "$SUITE" in
+            storage|cluster|production|measurements|distribution) sh tests/storage.sh fetch ;;
+          esac
+          case "$SUITE" in
+            http|storage|cluster|production|chromium|firefox|conformance|measurements|distribution) sh tests/browser.sh fetch ;;
+          esac
+      - name: Verify the selected suite
+        run: python3 -B tests/readiness.py ci "$SUITE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pulse-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/ci/${{ matrix.suite }}.json
+          if-no-files-found: error
+          retention-days: 14

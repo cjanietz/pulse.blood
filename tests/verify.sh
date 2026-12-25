@@ -5,11 +5,7 @@ export BLOOD_NO_VERDICT_CACHE=1
 export GIT_ALLOW_PROTOCOL=file
 
 sh tests/toolchain.sh
-if ! grep -Eq '^[[:space:]]*name:[[:space:]]*"pulse"[[:space:]]*$' package.blood ||
-   ! grep -Eq '^[[:space:]]*version:[[:space:]]*"0\.1\.0"[[:space:]]*$' package.blood; then
-    echo "Expected package.blood to declare pulse 0.1.0" >&2
-    exit 1
-fi
+python3 -B tests/versions.py
 
 sh tests/consumer.sh
 blood check

@@ -1,7 +1,7 @@
 namespace client
 
 test "http response" {
-    assert pulse_http.version() == pulse.version()
+    assert pulse_http.version() == pulse.version() && pulse.version() == "1.0.0"
     let .Ok(page) = pulse.fragment(100) { h => h.p(asset) } else { assert false; return }
     let reply = pulse_http.response(200, move page)
     assert reply.body == http.Body.Text("<p>Pulse fixture</p>")

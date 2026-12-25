@@ -11,7 +11,10 @@ sys.path.insert(0,str(ROOT/"tests/qualification"))
 from runner import CATALOG, ROUTINE
 from engine import VERSIONS
 
-DEFER = {"https://github.com/cjanietz/pulse.blood","https://github.com/cjanietz/pulse.blood/releases"}
+REPO = "https://github.com/cjanietz/pulse.blood"
+DESTINATIONS = {"remote": [REPO, REPO+"/security/advisories/new"],
+                "released": [REPO+"/releases/tag/v1.0.0"]}
+DEFER = set(DESTINATIONS["remote"] + DESTINATIONS["released"])
 BLOCK = re.compile(r"^```([^\n]*)\n(.*?)^```$",re.M|re.S)
 LINK = re.compile(r"\]\(([^ )]+)\)")
 
@@ -88,9 +91,15 @@ def support(documents,data):
     require(data["protocol"]==data["build"]==1 and data["schema"]==2,name)
     require(data["store"] in (ROOT/"docs/development.md").read_text(),name)
     require(data["compiler"] in (ROOT/"tests/toolchain.sh").read_text(),name)
+    require(data["reference_adapter"]=={"name":"pulse_sqlite","version":"0.1.0","scope":"single-host"},name)
+    require(data["version"]=="1.0.0" and data["platform"]=="macOS arm64",name)
+    for pkg in ("pulse","pulse_http"):
+        inventory = ROOT/"docs/reference"/(pkg+".json")
+        require(data["inventory"][pkg]==hashlib.sha256(inventory.read_bytes()).hexdigest(),pkg)
     for pkg,folder in zip(data["packages"],(".","http","sqlite"),strict=True):
         manifest = (ROOT/folder/"package.blood").read_text()
-        require(f'name: "{pkg}"' in manifest and f'version: "{data["version"]}"' in manifest,name)
+        version = data["reference_adapter"]["version"] if folder=="sqlite" else data["version"]
+        require(f'name: "{pkg}"' in manifest and f'version: "{version}"' in manifest,name)
     for folder in (".","tests/http","tests/storage"):
         lock = (ROOT/folder/"package.lock").read_text()
         require(lock.count(data["renderer"])==1 and lock.count('name: "html_dsl"')==1,name)
@@ -117,6 +126,8 @@ def controls(docs,manifest,data):
     reject(lambda:support({**docs,key:docs[key].replace("/pulse-v1.js","/wrong.js")},data))
     reject(lambda:support({**docs,key:docs[key].replace(VERSIONS["firefox"],"999")},data))
     reject(lambda:support(docs,dict(data,evidence={})))
+    reject(lambda:support(docs,dict(data,platform="Linux")))
+    reject(lambda:support(docs,dict(data,inventory=dict(data["inventory"],pulse="changed"))))
     reject(lambda:assets(docs,{"pulse.js":"changed","pulse.css":"changed"}))
     require("https://example.invalid/broken" not in DEFER,"external deferral")
 

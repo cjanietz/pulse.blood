@@ -1,17 +1,33 @@
 # Compatibility and upgrades
 
-Pulse 0.1.0 is provisional. The [machine-readable matrix](../tests/support.json)
+This is the Pulse 1.0.0 compatibility baseline. The [machine-readable matrix](../tests/support.json)
 describes the combinations exercised by [qualification](qualification.md).
 A change needs fresh evidence before it inherits a tested status.
 
 | Area | Tested configuration | Boundary |
 |---|---|---|
 | Compiler | Blood 0.0.20, store c0ae8ad1 on macOS arm64, Clang 16+ | Other stores and platforms unverified |
-| Packages | pulse and pulse_http 0.1.0 at one revision with html_dsl 1.0.0 locked once | Mixed revisions unsupported |
+| Packages | pulse and pulse_http 1.0.0 at one revision with html_dsl 1.0.0 locked once | Mixed revisions unsupported |
 | Assets | /pulse-v1.js and /pulse-v1.css from the same package, build 1, protocol 1 | Reject digest mismatch. Remount on stale builds |
 | Automation | Chromium 145.0.7632.6 with Playwright 1.58.0 and Firefox 162.0.1 with Playwright 1.66.1 | WebKit and other versions unverified |
 | Accessibility | Keyboard, names, error links, focus and synthetic composition in both engines | Manual speech and real platform IME unverified pending release qualification |
 | Storage | Optional pulse_sqlite 0.1.0, local schema 2, migration from empty or 1 | Unknown schemas and multi-host operation unsupported |
+
+## The 1.x contract
+
+The supported [public API](reference/README.md) includes declared failures,
+ownership, grants and documented behavior. Patch versions fix defects
+without breaking existing clients. Minor versions may add compatible APIs.
+Mark deprecated surfaces in the reference and changelog with a replacement
+and migration example. Retain them throughout 1.x. Incompatible changes,
+including additional required grants, changed failure contracts or an
+incompatible wire or storage format, require a major version and migration
+instructions. Always deploy matching server and runtime assets together.
+
+The optional pulse_sqlite 0.1.0 workspace is a single-host reference
+adapter. Its API remains experimental and separate from the 1.x promise.
+Its tested schema and recovery limits still apply. The package version
+does not determine the wire, build or storage schema number.
 
 ## Ownership and failures
 

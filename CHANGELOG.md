@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
+
+First stable contract for pulse and pulse_http. See [compatibility](docs/compatibility.md)
+and [migration](docs/migration.md). SQLite remains a 0.1.0 reference adapter.
 
 - Added `pulse.version()` and pinned html_dsl 1.0.0 with empty grants.
   Prepare the dependency once before running offline checks.

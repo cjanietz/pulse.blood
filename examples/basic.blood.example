@@ -1,5 +1,5 @@
 namespace client
 
 test "pulse consumer version" {
-    assert pulse.version() == "0.1.0"
+    assert pulse.version() == "1.0.0"
 }

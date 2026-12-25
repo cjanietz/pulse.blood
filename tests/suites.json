@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "repository": "cjanietz/pulse.blood",
+  "seeds": [2, 9, 14, 21, 33, 54],
+  "routine": {
+    "core": ["core", "install", "candidate", "controls"],
+    "http": ["http", "migration"],
+    "chromium": ["chromium"],
+    "firefox": ["firefox"],
+    "storage": ["storage"],
+    "cluster": ["cluster"],
+    "production": ["production"],
+    "docs": ["reference", "guides"],
+    "conformance": ["conformance", "firefox-protocol", "cleanup"]
+  },
+  "extended": {
+    "asan": ["asan"],
+    "ubsan": ["ubsan"],
+    "measurements": ["prerequisites", "load", "observations"]
+  },
+  "dispatch": {"distribution": ["audit", "archives", "export"]},
+  "public": {"public-install": ["sha", "main"]}
+}

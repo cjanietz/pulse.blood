@@ -1,0 +1,9 @@
+Pulse 1.0.0
+Copyright (c) 2026 Christopher Janietz
+Distributed under the MIT license in LICENSE.
+
+The Blood packages in package.lock, tests/http/package.lock and
+tests/storage/package.lock are fetched separately from their named origins.
+The browser test harness prepares Playwright, Chromium and Firefox separately.
+Their binaries and package caches are excluded from the source distribution.
+Pulse ships assets/pulse.js and assets/pulse.css with checksums in tests/assets.json.

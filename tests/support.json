@@ -2,20 +2,55 @@
   "compiler": "0.0.20",
   "store": "c0ae8ad1",
   "platform": "macOS arm64",
-  "packages": ["pulse", "pulse_http", "pulse_sqlite"],
-  "version": "0.1.0",
+  "packages": [
+    "pulse",
+    "pulse_http",
+    "pulse_sqlite"
+  ],
+  "version": "1.0.0",
   "renderer": "7c51a9fedac03a65240345adcac53cbd93f94d59",
   "protocol": 1,
   "build": 1,
   "schema": 2,
-  "browsers": {"chromium":"145.0.7632.6","firefox":"162.0.1"},
-  "automation": {"chromium":"1.58.0","firefox":"1.66.1"},
+  "browsers": {
+    "chromium": "145.0.7632.6",
+    "firefox": "162.0.1"
+  },
+  "automation": {
+    "chromium": "1.58.0",
+    "firefox": "1.66.1"
+  },
   "assets": "tests/assets.json",
   "manual": "unverified",
   "evidence": {
-    "packages":["core","install","reference"],
-    "protocol":["conformance","http","migration"],
-    "browsers":["chromium","firefox","cleanup"],
-    "schema":["storage","cluster","production"]
+    "packages": [
+      "core",
+      "install",
+      "reference"
+    ],
+    "protocol": [
+      "conformance",
+      "http",
+      "migration"
+    ],
+    "browsers": [
+      "chromium",
+      "firefox",
+      "cleanup"
+    ],
+    "schema": [
+      "storage",
+      "cluster",
+      "production"
+    ]
+  },
+  "reference_adapter": {
+    "name": "pulse_sqlite",
+    "version": "0.1.0",
+    "scope": "single-host"
+  },
+  "inventory": {
+    "pulse": "64a7fa8f17353d3c73d8539cfc9bfd39451d3dffbf77e14b5c726c9c90adac4f",
+    "pulse_http": "2252fcf1e39b695352cb7c8a6ed678618847d3fe5f54efce41546ae5b1a52d7e"
   }
 }

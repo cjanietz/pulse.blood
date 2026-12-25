@@ -75,7 +75,11 @@ def replay(ctx, base, seed, inject=False):
 
 def traces(browser, base):
     with browser.new_context() as ctx:
-        for seed in (2, 9, 14, 21, 33, 54):
+        import json
+        from pathlib import Path
+        seeds = json.loads((Path(__file__).parents[1]/"suites.json").read_text())["seeds"]
+        assert seeds and len(set(seeds)) == len(seeds)
+        for seed in seeds:
             error = replay(ctx, base, seed)
             if error:
                 raise AssertionError(error)

@@ -35,8 +35,11 @@ def compare(name, value):
         raise ValueError(f"memory {name} {value} outside {'<=' if maximum else '>='} {bound} {REFERENCE[name]['unit']}")
 
 
-def evaluate(report, mode, source):
-    comparable(report["environment"])
+def evaluate(report, mode, source, *, observation=False):
+    if observation:
+        assert report["environment"] == environment()
+    else:
+        comparable(report["environment"])
     assert report["source"]==source and report["assets"]==assets()
     runs = report["runs"]
     assert len(runs)==2*REFERENCE["runs"] and PLAN["memory"]>=REFERENCE["minimum"]>=1000
@@ -59,7 +62,7 @@ def evaluate(report, mode, source):
         if mode=="durable":
             distribution(r["render"],n)
         rate = n*1e9/r["elapsed"]
-        if mode==REFERENCE["workload"]:
+        if not observation and mode==REFERENCE["workload"]:
             compare("p95",summary["p95"])
             compare("rate",rate)
         print(mode,i//2+1,summary,"writes/s",round(rate,2),
@@ -83,9 +86,10 @@ def negative():
 
 if __name__=="__main__":
     negative()
-    if sys.argv[1:]==["check"]:
+    if sys.argv[1:] in (["check"], ["observe"]):
         for name in ("memory","durable"):
-            evaluate(json.loads((OUT/(name+".json")).read_text()),name,profile()["source"])
+            evaluate(json.loads((OUT/(name+".json")).read_text()),name,profile()["source"],
+                     observation=sys.argv[1]=="observe")
     elif sys.argv[1:]!=["controls"]:
         raise SystemExit(2)
     print("Performance",sys.argv[1],"passed")

@@ -1,7 +1,7 @@
 # Public API reference
 
 The [core](pulse.md) and [HTTP adapter](pulse_http.md) entries are
-provisional for 0.1.0. Each signature preserves generic bounds, defaults,
+the baseline for 1.0.0. Each signature preserves generic bounds, defaults,
 ownership, declared effects and failures. Read `mut` as exclusive access,
 `move` as transfer, and handle each Result or Option before using its
 payload. A field or variant key includes its declaring type. A method

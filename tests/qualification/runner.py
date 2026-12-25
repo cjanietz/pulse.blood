@@ -124,7 +124,9 @@ def validate(directory=OUT,full=True):
     return data
 
 
-def run(full):
+def run(full, observe=None):
+    for stage in ("local","remote","released"):
+        (OUT/"release"/(stage+".json")).unlink(missing_ok=True)
     OUT.mkdir(parents=True,exist_ok=True)
     for name in (*FILES,"run"):
         (OUT/(name+".json")).unlink(missing_ok=True)
@@ -135,7 +137,13 @@ def run(full):
     initial = FULL[:-2] if full else ROUTINE
     # Keep browsers and durable cases isolated in their own workspaces.
     with ThreadPoolExecutor(2) as pool:
-        results = list(pool.map(execute,initial))
+        def timed(name):
+            start = time.monotonic_ns()
+            ok = execute(name)
+            if observe:
+                observe(name, ok, time.monotonic_ns()-start)
+            return ok
+        results = list(pool.map(timed,initial))
     data["suites"] = [record(name,run,before["source"],ok) for name,ok in zip(initial,results)]
     path.write_text(json.dumps(data,indent=2)+"\n")
     if profile()!=before:
@@ -144,7 +152,7 @@ def run(full):
         REPORT.write_text(json.dumps(dict(before,passed=list(SUITES)),indent=2)+"\n")
         if full:
             for name in FULL[-2:]:
-                ok = execute(name)
+                ok = timed(name)
                 results.append(ok)
                 data["suites"].append(record(name,run,before["source"],ok))
     if all(results):

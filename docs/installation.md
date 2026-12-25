@@ -71,3 +71,28 @@ and follow the [browser walkthrough](browser.md#run-the-two-pages).
 The script works by absolute path from another directory. Ctrl-C closes
 the listener and removes the workspace. Review [compatibility](compatibility.md)
 before deploying. Public remote installs and other toolchains remain unverified.
+
+## Install the published version
+
+After publication copy the full revision from the
+[1.0.0 release](https://github.com/cjanietz/pulse.blood/releases/tag/v1.0.0)
+into the shell variable `revision`. In an empty client with the manifest
+shown above, run
+`blood pkg add https://github.com/cjanietz/pulse.blood.git --name=pulse --rev="$revision"`
+and `blood pkg lock`. Commit the lock. Add the matching renderer as above
+only when using it directly. The [repository](https://github.com/cjanietz/pulse.blood)
+provides the optional adapter and examples at the same revision.
+
+## Verify a revision
+
+In a clean full clone, set `revision` to the reviewed SHA. Prepare the
+renderer with `sh tests/prepare.sh`. Run `sh tests/install.sh candidate "$revision"`
+to check the local Git commit. After publication repeat with `sha` and
+`main` in place of `candidate`. Only use main while it names the same
+commit. Each invocation checks a Pulse-only client and an explicit builder
+client in independent temporary directories, then repeats offline against
+the corresponding prepared lock. Never update a lock to silence drift.
+
+After [full preparation](qualification.md#prepare) use
+`sh tests/export_check.sh` to check a detached source archive, including
+the guided board extension and durable recovery.

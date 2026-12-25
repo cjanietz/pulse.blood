@@ -83,6 +83,7 @@ for name in "indexed producer" "indexed recovery" "indexed audience" "indexed co
     sh "$root/tests/run-one.sh" "client.$name"
 done
 sh "$root/tests/run-one.sh" "client.http response"
+sh "$root/tests/run-one.sh" "client.http response" --release
 sh "$root/tests/run-one.sh" "client.request boundaries"
 sh "$root/tests/run-one.sh" "client.policy"
 sh "$root/tests/run-one.sh" "client.failure recovery"

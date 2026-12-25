@@ -1,7 +1,7 @@
 # pulse.blood
 
 Build server-driven pages in Blood with typed actions and checked HTML.
-Pulse 0.1.0 is a development package. The core needs no host grants.
+Pulse targets 1.0.0. See [release readiness](docs/readiness.md). The core needs no host grants.
 It provides page state, typed transitions, named regions and native forms.
 The optional HTTP adapter handles requests and delivers personalized HTML
 over one event stream per page. The bundled script enhances ordinary forms.
@@ -20,7 +20,7 @@ sh tests/render.sh
 ```
 
 The [version client](examples/basic.blood.example) checks that
-`pulse.version()` returns `"0.1.0"`. Each named example should report
+`pulse.version()` returns `"1.0.0"`. Each named example should report
 `picked=1 executed=1 passed=1`. The clients run in disposable workspaces
 without a listener. Only preparation needs network access.
 
