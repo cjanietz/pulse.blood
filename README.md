@@ -1,5 +1,7 @@
 # pulse.blood
 
+[![BloodPkg](https://bloodpkg.org/badge/cjanietz/pulse.blood.svg)](https://bloodpkg.org/pkg/cjanietz/pulse.blood/)
+
 Build server-driven pages in Blood with typed actions and checked HTML.
 Pulse targets 1.0.0. See [release readiness](docs/readiness.md). The core needs no host grants.
 It provides page state, typed transitions, named regions and native forms.
