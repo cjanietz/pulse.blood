@@ -1,0 +1,73 @@
+namespace client
+
+test "measured board" {
+    let h = pulse_http.typed_hub<Topic>(pulse.Pages.new(1,500,50))
+    assert h.index.observe(50)
+    let s = pulse.Scope { session: 11, principal: 11, tenant: 1, route: 7, build: 1 }
+    let i = h.open(s,0,"/boards/7","secret",[1,2,3,4,5,6]) ?? 99
+    let m = h.slots[i].mount
+    let board = Board {}
+    assert h.draw(i,0,{ b, move c => view(mut b,c,board) }) is .Some(_)
+    let untimed = 0u64
+    for j in 0..h.index.trace.health().detail {
+        let f = h.index.trace.state(j) ?? continue
+        if f.kind == .Rendered { assert f.code == 0; untimed += 1 }
+    }
+    assert untimed == 6 && h.join(i,.{ slot: 1, gen: 1 },1)
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.reset()
+        std.sys.Clock.Test.set_step(std.time.nanos(17))
+        let all = h.measured_frames(i,1,allowed,{ _ => 1 },topic_label) { b, move c =>
+            timed_view(mut b,c,board)
+        } ?? []
+        assert all.len() == 7
+        let first = h.index.trace.health().seq+1
+        h.private_refresh(0,3)
+        let one = h.measured_frames(i,2,allowed,{ _ => 1 },topic_label) { b, move c =>
+            timed_view(mut b,c,board)
+        } ?? []
+        assert one.len() == 1
+        let calls = 0u64
+        let installs = 0u64
+        let batches = 0u64
+        for seq in first..=h.index.trace.health().seq {
+            let f = h.index.trace.event(seq) ?? continue
+            if f.kind == .Rendered {
+                assert f.code == 1 && f.value == 17 && f.root == h.index.references(m,.Some(3)).root
+                calls += 1
+            }
+            if f.kind == .Batch { batches += 1; assert f.code == 3 && f.value > 17 }
+            if f.kind == .Installed {
+                installs += 1
+                let .Some(snapshot) = h.slots[i].screen.snapshot(h.pages,s,2,3) else { assert false; return }
+                assert f.value == snapshot.revision && f.limit == snapshot.html.read().len && f.code == 1
+            }
+        }
+        assert calls == 1 && installs == 1 && batches == 1
+    }
+    let .Some(old) = h.slots[i].screen.snapshot(h.pages,s,2,3) else { assert false; return }
+    let first = h.index.trace.health().seq+1
+    h.private_refresh(i,3)
+    let reads = 0u64
+    let attempt = h.frames(i,3,allowed,{ _ =>
+        reads += 1
+        if reads == 1 { 1u64 } else { 2u64 }
+    }) { b, move _ctx =>
+        b.region(3, 1) { v => v.status("refused") }
+    }
+    assert attempt is .None && reads == 4
+    let tries = 0u64
+    let failed = 0u64
+    let refresh = h.index.refresh_id(m,3)
+    for seq in first..=h.index.trace.health().seq {
+        let f = h.index.trace.event(seq) ?? continue
+        if f.kind == .Attempt { assert f.value == tries && f.refresh == refresh; tries += 1 }
+        if f.kind == .Failed {
+            assert f.refresh == refresh && f.code == (if failed == 0 { 1u64 } else { 5u64 })
+            failed += 1
+        }
+        assert f.kind != .Installed
+    }
+    let .Some(last) = h.slots[i].screen.snapshot(h.pages,s,3,3) else { assert false; return }
+    assert last.revision == old.revision && tries == 2 && failed == 2
+}

@@ -1,0 +1,263 @@
+namespace pulse_http
+
+// A deferred worker may retain this correlation, never the request. The
+// page and connection references describe the original admission only.
+@derive(Copy)
+pub struct ObservedAction {
+    priv id: u64 = 0
+    priv mode: u64 = 0
+    priv page: u64 = 0
+    priv connection: u64 = 0
+    priv label: u64 = 0
+    priv bound: bool = false
+    priv decided: bool = false
+}
+
+pub fn Hub.begin_action<T: Copy + Eq>(mut h: Hub<T>, live: bool) {
+    if !h.index.trace.active() { return }
+    h.observed = ObservedAction { id: h.index.trace.allocate(), mode: if live { 2 } else { 1 } }
+    h.submissions += 1
+    h.last_action = h.observed.id
+}
+
+pub fn Hub.stop_observing<T: Copy + Eq>(mut h: Hub<T>) {
+    h.index.stop_observing()
+    h.pushes = []
+    h.observed = ObservedAction {}
+    h.last_action = 0
+    h.submissions = 0
+}
+
+fn announce<T: Copy + Eq>(mut h: Hub<T>) {
+    let a = h.observed
+    h.index.trace.record(.{ kind: .Action, page: a.page, connection: a.connection, action: a.id, code: a.mode, detail: a.label })
+}
+
+pub fn Hub.bind_action<T: Copy + Eq>(mut h: Hub<T>, i: u64, label: u64) {
+    if h.observed.id == 0 || h.observed.bound { return }
+    let refs = h.index.references(h.slots[i].mount)
+    h.observed.page = refs.page
+    h.observed.connection = if h.observed.mode == 2 { refs.connection } else { 0 }
+    h.observed.label = if label <= 7 { label } else { 0 }
+    h.observed.bound = true
+    announce(mut h)
+}
+
+pub fn Hub.pause_action<T: Copy + Eq>(mut h: Hub<T>) -> ObservedAction {
+    let a = h.observed
+    h.observed = ObservedAction {}
+    a
+}
+
+pub fn Hub.resume_action<T: Copy + Eq>(mut h: Hub<T>, a: ObservedAction) { h.observed = a }
+
+pub fn Hub.decision<T: Copy + Eq>(mut h: Hub<T>, status: pulse.Status, elapsed_ns: Option<u64> = .None) {
+    let a = h.observed
+    if a.id == 0 || !a.bound || a.decided { return }
+    let code: u64 = match status {
+        .Committed => 1
+        .Unchanged => 2
+        .Validation => 3
+        .Conflict => 4
+        .Denied => 5
+        .Redirect => 6
+        .Failure => 7
+        .Reconcile => 8
+        .Inactive => 9
+    }
+    h.index.trace.record(.{ kind: .Decision, page: a.page, connection: a.connection,
+        action: a.id, code, detail: a.label, value: elapsed_ns ?? 0, limit: if elapsed_ns is .Some(_) { 1 } else { 0 } })
+    h.observed.decided = true
+}
+
+pub fn Hub.response_code<T: Copy + Eq>(mut h: Hub<T>, status: u16) {
+    let a = h.observed
+    if a.id == 0 { return }
+    if !a.bound { announce(mut h) }
+    if !a.decided {
+        h.index.trace.record(.{ kind: .Decision, page: a.page, connection: a.connection,
+            action: a.id, detail: a.label, code: 10 })
+    }
+    h.index.trace.record(.{ kind: .Response, page: a.page, connection: a.connection, action: a.id, code: status.to_u64() })
+    h.observed = ObservedAction {}
+}
+
+// StreamHandler is pure. Account for the measured reactor dispatch as
+// one batch even when several independent requests ran in that turn.
+pub fn Hub.command_turn<T: Copy + Eq>(mut h: Hub<T>, start: u64, end: u64) {
+    if h.submissions == 0 { return }
+    h.index.trace.timestamp(end)
+    if end >= start {
+        h.index.trace.record(.{ kind: .Batch, code: 2, value: end-start, detail: h.submissions,
+            action: if h.submissions == 1 { h.last_action } else { 0 } })
+    }
+    h.submissions = 0
+    h.last_action = 0
+}
+
+@derive(Copy)
+pub struct RegionDuration { key: u64, ns: u64 }
+
+// Lives only for a synchronous call. No timing data is retained in the
+// application connection, builder, or the batch being installed.
+pub struct RenderTimes {
+    bodies: Vec<RegionDuration> = []
+    end_ns: Option<u64> = .None
+    view_ns: Option<u64> = .None
+}
+
+fn RenderTimes.duration(t: RenderTimes, key: u64) -> Option<u64> {
+    for row in t.bodies { if row.key == key { return .Some(row.ns) } }
+    .None
+}
+
+fn fault(reason: pulse.RenderFailure) -> u64 {
+    match reason {
+        .Stale => 1
+        .Invalid => 2
+        .Duplicate => 3
+        .WatchLimit => 4
+        .Html(_) => 5
+        .Resync => 6
+    }
+}
+
+fn chosen(only: Option<u64>, selected: [u64], key: u64) -> bool {
+    if only is .Some(k) && k != key { return false }
+    if selected.len() == 0 { return true }
+    for k in selected { if k == key { return true } }
+    false
+}
+
+fn Hub.render_fact<T: Copy + Eq>(mut h: Hub<T>, i: u64, key: u64, kind: pulse.ObservationKind,
+    code: u64, value: u64 = 0, limit: u64 = 0) {
+    let m = h.slots[i].mount
+    let refs = h.index.references(m,.Some(key))
+    let refresh = h.index.refresh_id(m,key)
+    if refs.root == 0 || refresh == 0 { return }
+    h.index.trace.record(.{ kind, page: refs.page, connection: refs.connection, root: refs.root,
+        refresh, code, value, limit, detail: refs.label })
+}
+
+fn Hub.attempt<T: Copy + Eq>(mut h: Hub<T>, i: u64, only: Option<u64>, selected: [u64], number: u64) {
+    if !h.index.trace.active() { return }
+    for j in 0..h.slots[i].keys.len() {
+        let key = h.slots[i].keys[j]
+        if chosen(only,selected,key) { h.render_fact(i,key,.Attempt,0,number) }
+    }
+}
+
+fn Hub.rendered<T: Copy + Eq>(mut h: Hub<T>, i: u64, batch: pulse.Batch<T>, times: RenderTimes, number: u64) {
+    if !h.index.trace.active() { return }
+    if times.end_ns is .Some(end) { h.index.trace.timestamp(end) }
+    for j in 0..h.slots[i].keys.len() {
+        let key = h.slots[i].keys[j]
+        if !batch.executed(key) { continue }
+        let cost = times.duration(key)
+        h.render_fact(i,key,.Rendered,if cost is .Some(_) { 1 } else { 0 },cost ?? 0,number)
+    }
+    if times.view_ns is .Some(cost) { h.batch_cost(i,3,cost) }
+}
+
+pub fn Hub.batch_cost<T: Copy + Eq>(mut h: Hub<T>, i: u64, code: u64, ns: u64) {
+    if !h.index.trace.active() { return }
+    let refs = h.index.references(h.slots[i].mount)
+    if refs.page != 0 { h.index.trace.record(.{ kind: .Batch, page: refs.page, connection: refs.connection, code, value: ns }) }
+}
+
+fn Hub.render_result<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, only: Option<u64>, selected: [u64],
+    live: bool, failure: u64) {
+    if !h.index.trace.active() { return }
+    for j in 0..h.slots[i].keys.len() {
+        let key = h.slots[i].keys[j]
+        if !chosen(only,selected,key) { continue }
+        if failure != 0 { h.render_fact(i,key,.Failed,failure); continue }
+        let size = h.slots[i].screen.installed_size(h.pages,h.slots[i].scope,now,key) ?? continue
+        h.render_fact(i,key,.Installed,if live { 1 } else { 0 },size.revision,size.bytes)
+    }
+}
+
+// A cursor is scoped to one attachment generation. Keep no events,
+// request strings or markup in this queue. Reserve 64 KiB of owner space.
+@derive(Copy)
+struct PendingPush {
+    connection: u64
+    cursor: u64
+    kind: u64
+    root: u64 = 0
+    refresh: u64 = 0
+    action: u64 = 0
+}
+
+fn Hub.prepare_push<T: Copy + Eq>(mut h: Hub<T>, i: u64, cursor: u64, kind: u64, key: Option<u64> = .None) {
+    if !h.index.trace.active() { return }
+    let m = h.slots[i].mount
+    let refs = h.index.references(m,key)
+    if refs.connection == 0 { return }
+    if h.pushes.cap() == 0 { h.pushes = Vec.with_capacity<PendingPush>(1152) }
+    if h.pushes.len() >= 1152 || h.pushes.cap() * std.mem.size_of<PendingPush>() > 65536 { h.index.trace.lost(); return }
+    let refresh = if key is .Some(k) { h.index.refresh_id(m,k) } else { 0u64 }
+    h.pushes.push(.{ connection: refs.connection, cursor, kind, root: refs.root, refresh,
+        action: if kind >= 3 { h.observed.id } else { 0 } })
+}
+
+fn Hub.abandon<T: Copy + Eq>(mut h: Hub<T>, m: pulse.Mount) {
+    let refs = h.index.references(m)
+    let i = h.pushes.len()
+    while i > 0 {
+        i -= 1
+        if h.pushes[i].connection != refs.connection { continue }
+        let p = h.pushes.swap_remove(i) ?? continue
+        h.index.trace.record(.{ kind: .Push, page: refs.page, connection: refs.connection,
+            code: 7, root: p.root, refresh: p.refresh, action: p.action, detail: p.kind })
+    }
+}
+
+pub fn Hub.queue_sample<T: Copy + Eq>(mut h: Hub<T>, i: u64, queued: Option<u64>) {
+    if !h.index.trace.active() { return }
+    let bytes = queued ?? return
+    let refs = h.index.references(h.slots[i].mount)
+    if refs.connection == 0 { return }
+    for j in 0..h.index.trace.health().detail {
+        let row = h.index.trace.state(j) ?? continue
+        if row.kind == .Queue && row.connection == refs.connection && row.value == bytes { return }
+    }
+    h.index.trace.record(.{ kind: .Queue, page: refs.page, connection: refs.connection,
+        value: bytes, limit: stream_config().max_queue_bytes })
+}
+
+// None is an authorization refusal immediately before the push.
+pub fn Hub.handoff<T: Copy + Eq>(mut h: Hub<T>, i: u64, id: http.ConnId, cursor: u64,
+    result: Option<http.SsePush>, queued: Option<u64>) {
+    if !h.index.trace.active() || i >= h.slots.len() { return }
+    let .Some(link) = h.slots[i].stream else { return }
+    if link.socket != id { return }
+    let m = h.slots[i].mount
+    let refs = h.index.references(m)
+    let code: u64 = match result {
+        .Some(.Sent) => 1
+        .Some(.Queued) => 2
+        .Some(.Overflow) => 3
+        .Some(.Closed) => 4
+        .Some(.Stale) => 5
+        .None => 6
+    }
+    for j in 0..h.pushes.len() {
+        if h.pushes[j].connection != refs.connection || h.pushes[j].cursor != cursor { continue }
+        let p = h.pushes.swap_remove(j) ?? continue
+        h.index.trace.record(.{ kind: .Push, page: refs.page, connection: refs.connection, root: p.root,
+            refresh: p.refresh, action: p.action, code, detail: p.kind,
+            value: queued ?? 0, limit: if queued is .Some(_) { stream_config().max_queue_bytes } else { 0 } })
+        if p.kind == 2 && (code == 1 || code == 2) { h.index.synchronized(m) }
+        break
+    }
+    h.queue_sample(i,queued)
+}
+
+fn Hub.acknowledge<T: Copy + Eq>(mut h: Hub<T>, i: u64, code: u64) {
+    if !h.index.trace.active() || h.observed.id == 0 { return }
+    let refs = h.index.references(h.slots[i].mount)
+    if refs.page != 0 {
+        h.index.trace.record(.{ kind: .Ack, page: refs.page, connection: refs.connection, action: h.observed.id, code })
+    }
+}

@@ -13,9 +13,10 @@ fn authorized(mut db: bsqlite.Database, who: pulse.Scope) -> bool needs { std.sy
     (try pulse_sqlite.permits(mut db,who,now,!who.reader)) is .Ok(true)
 }
 
-fn send(mut pending: pulse_http.Replies, mut db: bsqlite.Database, mut r: http.Reactor,
+fn send(mut hub: pulse_http.Hub<Topic>, mut pending: pulse_http.Replies, mut db: bsqlite.Database, mut r: http.Reactor,
     transport: http.SocketTransport, now: http.Now, move c: Candidate) needs { std.sys.Fs,std.sys.Clock,std.sys.Net,std.sys.Poll } {
     let reply = if authorized(mut db,c.who) { c.reply.clone() } else { reject(403) }
+    hub.response_code(reply.status)
     pending.send(mut r,transport,c.id,now,move reply,.Some(c.who))
 }
 
@@ -33,7 +34,10 @@ fn flush(mut s: Server,mut r: http.Reactor,transport: http.SocketTransport,mut d
     while i > 0 {
         i -= 1
         let .Some(link) = s.hub.slots[i].stream else { continue }
-        if !link.dirty && !link.overflow && link.controls.len() == 0 { continue }
+        if !link.dirty && !link.overflow && link.controls.len() == 0 {
+            if s.hub.index.trace.active() { s.hub.queue_sample(i,r.stream_queued(link.socket)) }
+            continue
+        }
         let who = s.hub.slots[i].scope
         let id = link.socket
         let cursor = link.cursor
@@ -42,6 +46,10 @@ fn flush(mut s: Server,mut r: http.Reactor,transport: http.SocketTransport,mut d
             view(mut b,ctx,models[slot(ctx.scope)],signer)
         }
         let elapsed = std.sys.Clock.now()-start
+        if s.hub.index.trace.active() {
+            s.hub.index.trace.timestamp(start+elapsed)
+            s.hub.batch_cost(i,1,elapsed)
+        }
         s.metrics.record(.Render,elapsed/1000000)
         let .Some(events) = candidate else {
             s.metrics.record(.Failed)
@@ -52,11 +60,14 @@ fn flush(mut s: Server,mut r: http.Reactor,transport: http.SocketTransport,mut d
         for event in events {
             if !authorized(mut db,who) {
                 s.metrics.record(.Denied)
+                if s.hub.index.trace.active() { s.hub.handoff(i,id,cursor+1,.None,r.stream_queued(id)) }
                 s.hub.discard(i)
                 break
             }
             cursor += 1
-            if !pulse_http.accepted(r.push_sse_sockets(transport,id,event.kind,"${cursor}",event.data,s.now)) {
+            let push = r.push_sse_sockets(transport,id,event.kind,"${cursor}",event.data,s.now)
+            if s.hub.index.trace.active() { s.hub.handoff(i,id,cursor,.Some(push),r.stream_queued(id)) }
+            if !pulse_http.accepted(push) {
                 s.metrics.record(.Slow)
                 let _closed = r.close_stream_sockets(transport,id)
                 s.hub.closed(id,s.now)

@@ -1,0 +1,114 @@
+namespace pulse_inspect
+
+@derive(Copy, Eq)
+pub enum Send { Wrote(u64), Blocked, Closed }
+
+// Exactly one write. Never wait for the inspector in the application turn.
+pub fn send_once(fd: std.os.Fd, tx: std.bytes.Bytes, offset: u64) -> Send needs { std.sys.Net } {
+    if offset >= tx.len() { return .Closed }
+    try {
+        let n = std.sys.Net.send_from(fd, tx, offset)?
+        if n == 0 { .Closed } else { .Wrote(n) }
+    } catch {
+        std.sys.IoError { kind, path: _ } => if kind is .WouldBlock { .Blocked } else { .Closed }
+    }
+}
+
+// Descriptor 0 is inherited from the launcher. A regular file, a pipe,
+// a disconnected socket or an unapproved mode cannot start a source.
+pub fn hello(fd: std.os.Fd, run: u64) -> bool needs { std.sys.Net } {
+    if run == 0 || (try std.sys.Net.set_nonblocking(fd,true)) is .Err(_) { return false }
+    let bytes = std.bytes.Bytes.with_capacity(16)
+    bytes.push_u64_le(format_version())
+    bytes.push_u64_le(run)
+    send_once(fd,bytes,0) == .Wrote(16)
+}
+
+pub struct Exporter {
+    priv publisher: Option<Publisher>
+    priv tx: std.bytes.Bytes
+    priv offset: u64 = 0
+    priv last: u64 = 0
+}
+
+pub fn Exporter.new() -> Exporter {
+    Exporter { publisher: .Some(Publisher.new()), tx: std.bytes.Bytes.with_capacity(8192) }
+}
+
+pub fn Exporter.backlog(s: Exporter) -> u64 { s.tx.len() - s.offset }
+
+// At most 64 records of 128 bytes and one syscall per application turn.
+// Never append to an outstanding write, even if a new cut is necessary.
+pub fn Exporter.drain(mut s: Exporter, fd: std.os.Fd, t: pulse.Trace) -> bool needs { std.sys.Net } {
+    if !t.active() { return false }
+    if s.backlog() == 0 {
+        let .Some(publisher) = move std.mem.replace(mut s.publisher,.None) else { return false }
+        s.tx.clear()
+        s.offset = 0
+        for _i in 0..64 {
+            if publisher.next(t) is .Some(packet) {
+                pack(mut s.tx,packet.envelope,packet.fact)
+            } else {
+                let h = publisher.heartbeat(t)
+                if h.fact.ns - s.last >= 100000000 {
+                    pack(mut s.tx,h.envelope,h.fact)
+                    s.last = h.fact.ns
+                }
+                break
+            }
+        }
+        s.publisher = .Some(move publisher)
+        if s.tx.len() == 0 { return true }
+    }
+    match send_once(fd,s.tx,s.offset) {
+        .Wrote(n) => { s.offset += n; true }
+        .Blocked => true
+        .Closed => {
+            s.publisher = .None
+            s.tx = std.bytes.Bytes.new()
+            s.offset = 0
+            false
+        }
+    }
+}
+
+pub struct Input {
+    source: Receiver
+    priv rx: std.bytes.Bytes
+    priv run: u64
+    priv started: bool = false
+    received: u64 = 0
+}
+
+pub fn Input.new(run: u64) -> Option<Input> {
+    if run == 0 { return .None }
+    let source = Receiver.new() ?? return .None
+    .Some(Input { source: move source, rx: std.bytes.Bytes.with_capacity(8192), run })
+}
+
+// A capped read retains only an incomplete frame. An EOF, invalid packet
+// or unexpected source identity ends this run and all its credentials.
+pub fn Input.poll(mut input: Input, fd: std.os.Fd, now: u64) -> bool needs { std.sys.Net } {
+    let remaining = 8192 - input.rx.len()
+    let step = try std.sys.Net.recv_upto(fd,mut input.rx,remaining)
+    match step {
+        .Err(std.sys.IoError { kind, path: _ }) => { return kind is .WouldBlock }
+        .Ok(n) => { if n == 0 { return false } }
+    }
+    if !input.started {
+        if input.rx.len() < 16 { return true }
+        let header = std.bytes.Reader.new(input.rx.view_range(0,16))
+        if header.u64_le() != .Some(format_version()) || header.u64_le() != .Some(input.run) { return false }
+        input.rx.consume(16)
+        input.started = true
+    }
+    let frames = input.rx.len()/128
+    for i in 0..frames {
+        let bytes = input.rx.view_range(i*128,i*128+128)
+        let .Ok(step) = input.source.read(bytes) else { return false }
+        if step == .Restart || (input.source.ready() && input.source.current.identity() != input.run) { return false }
+        input.received = now
+    }
+    input.rx.consume(frames*128)
+    true
+}

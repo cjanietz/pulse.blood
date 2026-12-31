@@ -1,0 +1,10 @@
+namespace client
+
+test "zero grant observer off" {
+    let registry = pulse.registry<u64>()
+    for i in 0..5000 {
+        registry.publish(.{ tenant: 1, topic: 4, version: i })
+    }
+    assert registry.sequence() == 5000 && registry.trace.reserved() == 0
+    assert registry.trace.health().seq == 0 && registry.trace.event(1) is .None
+}

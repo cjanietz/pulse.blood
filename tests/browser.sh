@@ -1,9 +1,10 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+. ./tests/environment.sh
 case "${1:-test}" in
     fetch)
-        export PLAYWRIGHT_SKIP_BROWSER_GC=1
+        test "${PULSE_OFFLINE:-0}" != 1 || { echo 'Browser preparation disabled' >&2; exit 1; }
         for engine in chromium firefox; do
             case "$engine" in
                 chromium) envdir=.tools/browser; version=1.58.0 ;;

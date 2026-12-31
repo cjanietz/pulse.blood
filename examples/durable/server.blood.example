@@ -27,6 +27,25 @@ struct Host { app: Server, jobs: std.sync.Sink<Job>, replies: http.OffloadQueue<
 
 fn slot(who: pulse.Scope) -> u64 { (who.tenant-1)*3 + who.route-7 }
 
+fn action_label(action: Action) -> u64 {
+    match action {
+        .Create => 1
+        .Rename => 2
+        .Complete => 3
+        .Reopen => 4
+        .Delete => 5
+        .Reserve => 6
+        .Release => 7
+    }
+}
+
+fn topic_label(t: Topic) -> u64 {
+    match t {
+        .Board { id } => if id == seat { 3u64 } else { 1u64 }
+        .Task { .. } => 2
+    }
+}
+
 fn access(users: Vec<Account>, who: pulse.Scope) -> bool {
     if !allowed(who) { return false }
     for a in users {
@@ -71,6 +90,7 @@ fn route(mut s: Server, id: http.ConnId, mut streaming: bool, req: http.WireRequ
     let query = http.query_text(rx,req.head)
     let .Ok(t) = pulse_http.resolve(s.routes,path,"") else { return reject(404) }
     if t.endpoint is .Action {
+        if s.hub.index.trace.active() { s.hub.begin_action(pulse_http.header(rx,req.head,"Pulse-Live") == .Some("1")) }
         if !(req.head.method is .Post) { return reject(405) }
     } else if !(req.head.method is .Get) { return reject(405) }
     if t.endpoint is .Asset {
@@ -122,6 +142,9 @@ fn route(mut s: Server, id: http.ConnId, mut streaming: bool, req: http.WireRequ
         let code = admit(mut s,who,.{ mounts: 1 })
         if code != 200 { return reject(code) }
         let i = s.hub.open(who,s.now,base,pulse_http.csrf(key,who),keys,query) ?? return reject(503)
+        if s.hub.index.trace.active() {
+            for k in keys { s.hub.index.label_root(s.hub.slots[i].mount,k,if who.route == seat { 7 } else { k }) }
+        }
         return document(mut s,i,200)
     }
     if query != "" || !writable(who) { return reject(403) }
@@ -149,12 +172,22 @@ fn route(mut s: Server, id: http.ConnId, mut streaming: bool, req: http.WireRequ
     let write = pulse_sqlite.Write { who,token: field.value.clone(),expires: deadline, inputs: "${event}/${record}/${version}/${title}" }
     let code = admit(mut s,who,.{ commands: 1,pending: 1 })
     if code != 200 { return reject(code) }
-    s.pending = .Some(Pending { who,mount: page.mount,editor,request: request.clone(),attachment,input: input.clone(),write: move write })
+    let m = page.mount
+    let observation: Option<pulse_http.ObservedAction> = .None
+    if s.hub.index.trace.active() {
+        s.hub.bind_action(cmd.index,action_label(input.message))
+        observation = .Some(s.hub.pause_action())
+    }
+    s.pending = .Some(Pending { who,mount: m,editor,request: request.clone(),attachment,input: input.clone(),write: move write,observation })
     http.Response.text(204,"")
 }
 
 fn settle(mut s: Server, f: Finished) -> http.Response {
     let c = f.cmd
+    if c.observation is .Some(a) {
+        s.hub.resume_action(a)
+        s.hub.decision(f.outcome.outcome().status,f.elapsed)
+    }
     s.traffic.release(c.who)
     if f.outcome.result is .Err(.Busy) { s.metrics.record(.Busy) }
     if f.outcome.outcome().status == .Committed { s.metrics.record(.Committed) }
@@ -198,6 +231,7 @@ impl http.StreamHandler for Host {
         }
         if s.app.pending is .Some(cmd) {
             let payer = cmd.who
+            let observation = cmd.observation
             let item = cmd.clone()
             s.app.pending = .None
             if move (try s.replies.try_submit(id)) is .Ok(task) {
@@ -207,15 +241,17 @@ impl http.StreamHandler for Host {
                 }
             }
             s.app.traffic.release(payer)
+            if observation is .Some(a) { s.app.hub.resume_action(a) }
             reply = reject(503)
         }
+        s.app.hub.response_code(reply.status)
         http.write_response(mut tx,pulse_http.protect(move reply),date,close,.Full)
         .Respond
     }
     fn on_stream_close(mut s: Self, id: http.ConnId, reason: http.StreamCloseReason) {
         if reason is .WriteTimeout || reason is .Overflow { s.app.metrics.record(.Slow) }
         s.app.metrics.record(.Closed)
-        s.app.hub.closed(id,s.app.now)
+        s.app.hub.closed_with(id,s.app.now,reason)
     }
     fn on_upgrade_detach(mut s: Self, move detached: http.DetachedConn) { let _ = http.DetachedConn.into_raw(move detached) }
 }
@@ -231,7 +267,7 @@ fn refresh(mut s: Server, mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.
     if poll {
         match (try pulse_sqlite.read_feed(mut db,s.reader.position,s.reader.batch)) {
             .Ok(batch) => { feed = batch.clone() }
-            .Err(_) => { s.reader.failed(s.now); poll = false }
+            .Err(_) => { poll_failed(mut s); poll = false }
         }
     }
     let gap = s.reader.resync(feed,{ k => k == 9 || k % 10 == 7 || k % 10 == 8 })
@@ -248,20 +284,7 @@ fn refresh(mut s: Server, mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.
     let _ = db.exec("COMMIT")?
     s.users = move users
     s.models = move boards
-    let through = s.reader.position
-    if gap {
-        s.metrics.record(.Resync)
-        s.hub.resync()
-        through = feed.high
-    } else {
-        for change in feed.changes {
-            let key = change.publication
-            if s.hub.index.busy() { s.metrics.record(.Coalesced) }
-            s.hub.index.publish(.{ tenant: key.tenant,topic: topic(key.topic),version: key.version })
-            through = change.position
-        }
-    }
-    if poll { s.metrics.lag = feed.high-through; s.reader.covered(s.now,through,feed.high) }
+    if poll { cover_feed(mut s,feed,gap) }
     let i = s.hub.slots.len()
     while i > 0 {
         i -= 1
@@ -274,13 +297,46 @@ fn refresh(mut s: Server, mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.
     }
 }
 
+fn poll_failed(mut s: Server) {
+    s.reader.failed(s.now)
+    if !s.hub.index.trace.active() { return }
+    let known = 0u64
+    for i in 0..s.hub.index.trace.health().detail {
+        let row = s.hub.index.trace.state(i) ?? continue
+        if row.kind == .Feed { known = row.limit; break }
+    }
+    s.hub.index.trace.record(.{ kind: .Feed, code: 2, value: s.metrics.lag, limit: known })
+}
+
+fn cover_feed(mut s: Server, feed: pulse.Feed<u64>, gap: bool) {
+    let through = s.reader.position
+    if gap {
+        s.metrics.record(.Resync)
+        s.hub.resync()
+        through = feed.high
+    } else {
+        for change in feed.changes {
+            let key = change.publication
+            if s.hub.index.busy() { s.metrics.record(.Coalesced) }
+            let typed = topic(key.topic)
+            s.hub.index.feed_entry(.{ tenant: key.tenant,topic: typed,version: key.version },topic_label(typed))
+            through = change.position
+        }
+    }
+    s.metrics.lag = feed.high-through
+    s.reader.covered(s.now,through,feed.high)
+    if s.hub.index.trace.active() {
+        s.hub.index.trace.record(.{ kind: .Feed, code: if gap { 3 } else { 1 }, value: s.metrics.lag, limit: 1 })
+    }
+}
+
 fn update_cache(mut s: Server,mut db: bsqlite.Database) needs { std.sys.Fs,std.sys.Clock } {
     s.signer.now = std.sys.Clock.wall().ns / 1000000
     s.signer.turn += 1
     if !s.active && s.reader.wait_ms(s.now) > 0 { return }
     s.active = (try refresh(mut s,mut db)) is .Ok(_)
     if !s.active {
-        s.reader.failed(s.now)
+        poll_failed(mut s)
         s.users = []
         while s.hub.slots.len() > 0 { s.hub.discard(0) }
     }
@@ -293,6 +349,10 @@ pub fn main() needs { std.sys.Env,std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys
     let proxy = std.sys.Env.var("PULSE_PROXY") ?? ""
     let origin_config = std.sys.Env.var("PULSE_ORIGIN") ?? ""
     let production = mode == "production"
+    if production && (std.sys.Env.var("PULSE_INSPECT") ?? "") != "" {
+        std.sys.Stdio.write_out(std.bytes.of_str("Invalid Pulse inspection configuration\n"))?
+        return
+    }
     let policy = pulse_http.Policy { origin: origin_config.clone(),production,guest: !production }
     let limits = pulse_http.Limits {}
     if secret.len < 32 || !(production || mode == "demo") ||
@@ -367,14 +427,14 @@ pub fn main() needs { std.sys.Env,std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys
                 if (try r.dispatch_stream_sockets(transport,mut host,now)) is .Err(_) { break }
                 while host.app.candidates.len() > 0 {
                     let c = host.app.candidates.remove(0) ?? break
-                    send(mut pending,mut db,mut r,transport,now,move c)
+                    send(mut host.app.hub,mut pending,mut db,mut r,transport,now,move c)
                 }
                 while host.replies.try_recv() is .Some(done) {
                     host.app.reader.hint(18446744073709551615)
                     update_cache(mut host.app,mut db)
                     let reply = settle(mut host.app,done.value)
                     host.app.checking = .None
-                    send(mut pending,mut db,mut r,transport,now,Candidate { id: done.conn,who: done.value.cmd.who,reply: move reply })
+                    send(mut host.app.hub,mut pending,mut db,mut r,transport,now,Candidate { id: done.conn,who: done.value.cmd.who,reply: move reply })
                 }
                 pending.drain(mut r,transport)
                 flush(mut host.app,mut r,transport,mut db)

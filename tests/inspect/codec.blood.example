@@ -1,0 +1,31 @@
+namespace client
+
+test "inspection wire" {
+    let f = pulse.Observation { kind: .Publication, run: 7, seq: 9007199254740993, ns: 10,
+        topic: 2, publication: 9, value: 18446744073709551615u64, code: 1 }
+    let next = pulse.Observation { kind: .Visit, run: 7, seq: f.seq+1, ns: 10,
+        topic: 2, publication: 9, page: 1, root: 8 }
+    let buf = std.bytes.Bytes.new()
+    pulse_inspect.pack(mut buf, .Event, f)
+    pulse_inspect.pack(mut buf, .Event, next)
+    assert buf.len() == 256 && std.mem.size_of<pulse.Observation>() <= 128
+    let .Ok(a) = pulse_inspect.unpack(buf.view_range(0,128)) else { assert false; return }
+    let .Ok(b) = pulse_inspect.unpack(buf.view_range(128,256)) else { assert false; return }
+    assert a.fact == f && b.fact == next && a.fact.ns == b.fact.ns && a.fact.seq < b.fact.seq
+    assert pulse_inspect.json_record(f).contains("\"9007199254740993\"")
+    assert pulse_inspect.json_record(f).contains("\"18446744073709551615\"")
+    assert pulse_inspect.json_record(f) == "[\"7\",\"9007199254740993\",\"10\",10,\"0\",\"0\",\"0\",\"2\",\"0\",\"9\",\"0\",\"1\",\"18446744073709551615\",\"0\",\"0\"]"
+    assert pulse_inspect.unpack(buf) is .Err(.Size)
+    assert pulse_inspect.unpack(buf.view_range(0,127)) is .Err(.Size)
+    buf.put_u64_le(0,2)
+    assert pulse_inspect.unpack(buf.view_range(0,128)) is .Err(.Version)
+    buf.put_u64_le(0,1)
+    buf.put_u64_le(32,255)
+    assert pulse_inspect.unpack(buf.view_range(0,128)) is .Err(.Kind)
+    buf.put_u64_le(32,1025)
+    assert pulse_inspect.unpack(buf.view_range(0,128)) is .Err(.Envelope)
+    buf.put_u64_le(32,10)
+    buf.put_u64_le(8,0)
+    assert pulse_inspect.unpack(buf.view_range(0,128)) is .Err(.Fields)
+    assert a.fact == f && b.fact == next
+}

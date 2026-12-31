@@ -1,0 +1,98 @@
+namespace viewer
+
+fn command(mut h: html_dsl.Builder, id: str, text: str) {
+    h.button(text,.{ kind: .Some(.Button), attrs: html_dsl.Attrs.id(id) })
+}
+
+fn login(mut h: html_dsl.Builder) {
+    h.section(html_dsl.Attrs.id("welcome").aria_label("Inspector access")) { box =>
+        box.p("Local development",html_dsl.Attrs.class("eyebrow"))
+        box.h2("Connect to your board")
+        box.p("Use a one-time code from the terminal that started this session.")
+        box.form(.{ method: .Some(.Post), action: .Some("/access"), autocomplete: .Some(.Off),
+            attrs: html_dsl.Attrs.id("login") }) { f =>
+            f.label("code","Access code")
+            f.input("code",.Text,.{ required: true, maxlength: .Some(64), autocomplete: .Some(.Off),
+                placeholder: .Some("Paste one-time code") })
+            f.button("Connect",.{ kind: .Some(.Submit), attrs: html_dsl.Attrs.class("primary") })
+        }
+        box.p("",html_dsl.Attrs.id("access-status").role("status"))
+    }
+}
+
+fn table(mut h: html_dsl.Builder) {
+    h.div(html_dsl.Attrs.id("scroll").role("region").aria_label("Results").tabindex(0)) { holder =>
+        holder.table(html_dsl.Attrs.id("results")) { t =>
+            t.caption("Latest observations",html_dsl.Attrs.id("caption"))
+            t.thead { head =>
+                head.tr(html_dsl.Attrs.id("columns")) { row =>
+                    row.th("Sequence",.{ scope: .Some(.Col) })
+                    row.th("Event",.{ scope: .Some(.Col) })
+                    row.th("Page",.{ scope: .Some(.Col) })
+                    row.th("Details",.{ scope: .Some(.Col) })
+                }
+            }
+            t.tbody(html_dsl.Attrs.id("records")) { _ => }
+        }
+        holder.p("Waiting for observations",html_dsl.Attrs.id("empty"))
+    }
+    h.footer(html_dsl.Attrs.id("pager")) { pager =>
+        pager.span("",html_dsl.Attrs.id("range"))
+        command(mut pager,"previous","Previous")
+        command(mut pager,"next","Next")
+    }
+}
+
+fn dashboard(mut h: html_dsl.Builder) {
+    h.div(html_dsl.Attrs.id("workspace").hidden(true)) { layout =>
+        layout.nav(html_dsl.Attrs.new().aria_label("Inspector views")) { nav =>
+            let names: Vec<str> = ["Overview","Pages","Regions","Topics","Actions","Timeline","Performance","Diagnostics"]
+            for name in names {
+                nav.button(name,.{ kind: .Some(.Button), attrs: html_dsl.Attrs.new().data("view",name) })
+            }
+            nav.p("",html_dsl.Attrs.id("run"))
+        }
+        layout.section(html_dsl.Attrs.id("panel").aria_labelledby(["title"])) { panel =>
+            panel.p("",html_dsl.Attrs.id("boundary").role("status").hidden(true))
+            panel.div(html_dsl.Attrs.id("headline")) { top =>
+                top.h2("Overview",html_dsl.Attrs.id("title").tabindex(-1))
+                top.span("",html_dsl.Attrs.id("sequence"))
+            }
+            panel.div(html_dsl.Attrs.id("summary")) { _ => }
+            panel.div(html_dsl.Attrs.id("controls")) { _ => }
+            panel.div(html_dsl.Attrs.id("split")) { split =>
+                split.div(html_dsl.Attrs.id("list")) { list => table(mut list) }
+                split.aside(html_dsl.Attrs.id("detail").aria_label("Selected evidence").hidden(true)) { _ => }
+            }
+        }
+    }
+}
+
+fn shell() -> Option<html_dsl.Html> {
+    let .Ok(page) = html_dsl.document_limited(.{ max_output_bytes: 16384 }) { h =>
+        h.head { head =>
+            head.meta_charset("utf-8")
+            head.meta(.{ name: "viewport",content: "width=device-width, initial-scale=1" })
+            head.title("Pulse Inspector")
+            head.link_resource(.{ rel: "stylesheet",href: "/inspector.css" })
+            head.external_script(.{ src: "/model.js", deferred: true })
+            head.external_script(.{ src: "/inspector.js", deferred: true })
+        }
+        h.body(html_dsl.Attrs.new().lang("en")) { body =>
+            body.header(html_dsl.Attrs.id("bar")) { bar =>
+                bar.h1("Pulse Inspector")
+                bar.div(html_dsl.Attrs.id("toolbar").hidden(true)) { tools =>
+                    tools.span("Connecting",html_dsl.Attrs.id("source").role("status"))
+                    command(mut tools,"pause","Pause")
+                    command(mut tools,"clear","Clear history")
+                    command(mut tools,"leave","Sign out")
+                }
+            }
+            body.main_block { main =>
+                login(mut main)
+                dashboard(mut main)
+            }
+        }
+    } else { return .None }
+    .Some(move page)
+}

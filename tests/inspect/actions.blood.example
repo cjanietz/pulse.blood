@@ -1,0 +1,70 @@
+namespace client
+
+fn exercise_post(mut s: Server, fields: str, live: bool, code: u64, status: u64, permitted: bool = true) {
+    let start = s.hub.index.trace.health().seq+1
+    let csrf = s.hub.slots[0].csrf
+    let page = s.hub.slots[0].mount.wire()
+    let signed = http.Cookie.sign(s.key,"11")
+    let body = "mount=${page}&csrf=${csrf}&${fields}"
+    let origin = if permitted { s.policy.origin.clone() } else { "http://127.0.0.1:99" }
+    let id = http.ConnId { slot: 1, gen: 1 }
+    let mode = if live { "Pulse-Live: 1\r\nPulse-Attachment: ${id.raw()}\r\nPulse-Request-Id: private-key\r\n" } else { "" }
+    let req = "POST /boards/7/action HTTP/1.1\r\nHost: localhost\r\nOrigin: ${origin}\r\nCookie: pulse=${signed}\r\n${mode}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ${body.len}\r\n\r\n${body}"
+    let at = 0u64
+    let .Whole { req: parsed } = http.next_request(req,mut at,8192) else { assert false; return }
+    let out = std.bytes.Bytes.new()
+    let _respond = s.handle(.{ slot: 2, gen: 1 },parsed,req,b"",false,mut out)
+    assert (out.to_str() ?? "").starts_with("HTTP/1.1 ${status} ")
+    let action = 0u64
+    let decisions = 0u64
+    let publications = 0u64
+    let replies = 0u64
+    for i in start..=s.hub.index.trace.health().seq {
+        let f = s.hub.index.trace.event(i) ?? { assert false; return }
+        assert !pulse_inspect.json_record(f).contains("private-key")
+        if f.kind == .Action {
+            assert action == 0 && f.code == (if live { 2u64 } else { 1u64 })
+            action = f.action
+            assert (f.page == 0) == !permitted
+        }
+        if f.kind == .Decision { decisions += 1; assert f.code == code && f.action == action }
+        if f.kind == .Publication {
+            publications += 1
+            assert f.action == action && f.detail == publications && f.code == 1
+        }
+        if f.kind == .Response { replies += 1; assert f.code == status && f.action == action }
+    }
+    assert action != 0 && decisions == 1 && replies == 1
+    assert publications == (if code == 1 { 2u64 } else { 0u64 })
+}
+
+test "board decisions" {
+    let s = Server { routes: [.{ name: "boards", prefix: "/boards" }], key: std.bytes.Bytes.zeroed(32).into_vec(),
+        policy: .{ origin: "http://127.0.0.1:8080", production: false, guest: true },
+        hub: pulse_http.typed_hub<Topic>(pulse.Pages.new(3,500,50)), script: "", style: "" }
+    assert s.hub.index.observe(31)
+    let who = pulse.Scope { session: 11, principal: 11, tenant: 1, route: 7, build: 1 }
+    let i = s.hub.open(who,0,"/boards/7",pulse_http.csrf(s.key,who),[1,2,3,4,5,6]) ?? 99
+    assert i == 0 && s.hub.join(0,.{ slot: 1, gen: 1 },0)
+    let initial = Board {}
+    assert s.hub.frames(0,0,allowed,{ _ => 0 }) { b, move c => view(mut b,c,initial) } is .Some(_)
+    exercise_post(mut s,"event=complete&id=2&version=1",false,1,303)
+    exercise_post(mut s,"event=complete&id=1&version=1",true,1,204)
+    exercise_post(mut s,"event=complete&id=1&version=2",true,2,204)
+    exercise_post(mut s,"event=create&title=",true,3,422)
+    exercise_post(mut s,"event=complete&id=1&version=1",true,4,409)
+    exercise_post(mut s,"event=complete&id=1&version=1",true,10,403,false)
+    assert s.models[0].version == 2 && s.hub.index.sequence() == 4
+    s.hub.command_turn(100,300)
+    let .Some(cost) = s.hub.index.trace.event(s.hub.index.trace.health().seq) else { assert false; return }
+    assert cost.kind == .Batch && cost.detail == 6 && cost.value == 200 && cost.action == 0
+    for status in [pulse.Status.Failure,pulse.Status.Reconcile] {
+        s.hub.begin_action(true)
+        s.hub.bind_action(0,2)
+        s.hub.decision(status)
+        s.hub.response_code(500)
+        let .Some(result) = s.hub.index.trace.event(s.hub.index.trace.health().seq-1) else { assert false; return }
+        assert result.kind == .Decision && result.code == (if status == .Failure { 7u64 } else { 8u64 })
+        assert s.hub.index.sequence() == 4
+    }
+}

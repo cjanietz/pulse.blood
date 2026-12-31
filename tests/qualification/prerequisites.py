@@ -8,13 +8,17 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests"))
+from runtime import evidence, verify_runtime
+
 REPORT = ROOT / "build/qualification/prerequisites.json"
 SUITES = ("storage", "cluster", "production")
 
 
 def profile():
+    observed = verify_runtime()
     digest = hashlib.sha256()
-    for folder in (".", "http", "sqlite", "examples", "assets", "tests", "docs", "tools"):
+    for folder in (".", "http", "sqlite", "inspect", "examples", "assets", "tests", "docs", "tools"):
         directory = ROOT / folder
         for path in sorted(directory.glob("*" if folder == "." else "**/*")):
             if not path.is_file() or path.suffix in (".pyc", ".log") or path.name.startswith("."):
@@ -34,7 +38,7 @@ def profile():
     return dict(schema=1, source=digest.hexdigest(), limits=budgets, counters=counters,
                 clocks=dict(driver=time.get_clock_info("monotonic").implementation,
                             scheduling="Clock.now", authorization="Clock.wall"),
-                blood=subprocess.check_output(["blood", "-V"], text=True).strip())
+                blood=observed["compiler"], inputs=evidence())
 
 
 def verify(report=REPORT):

@@ -1,0 +1,22 @@
+{
+  "commit": "77bb8769408b225749b92ce8b9e743ef08d19099",
+  "sha256": {
+    "package.lock": "feec6bee821a45b8cbad0aedad121e615211be123fb3af15899bdc889e59d561",
+    "tests/http/package.lock": "c6a574913eb2209896173ebf21868b7169d0e59126bae85ae4fe364439d8d620",
+    "tests/storage/package.lock": "35d34e96ac4643aab60ac5926484ec1187e48df352e7c77279f4b13b7fa98db6",
+    "assets/pulse.css": "e9939f106cfc66893190b93b4d1325f9dfdc4c843c88101ec59a2ce3f41d48a9",
+    "assets/pulse.js": "d7d81409f0ee1e39525316485acdfc133f20fd9b458de31b0fd8e8f6e9bf41ce",
+    "docs/reference/README.md": "ab8f291f607cbafa9b72763a3daa3b3fac456165e6db3afb3cb5ea91174e31d0",
+    "docs/reference/pulse.json": "64a7fa8f17353d3c73d8539cfc9bfd39451d3dffbf77e14b5c726c9c90adac4f",
+    "docs/reference/pulse.md": "4b3c800b9ff92dcd4f61e6ea6d02c3435c968d2926dbebecef527b3a4ed021ef",
+    "docs/reference/pulse_http.json": "2252fcf1e39b695352cb7c8a6ed678618847d3fe5f54efce41546ae5b1a52d7e",
+    "docs/reference/pulse_http.md": "6cdf0ae8d97e12df3c843b3ba55377f08fa52a8d6103422b0dedf6a27d3562f3",
+    "package.blood": "4c5ec0f8837d1e5000d3ae365e3463bfcc51369be2ee4b3205723061bdd111da",
+    "http/package.blood": "28e5330f189a7677c3ef4fcbf9ad8679c285c5de05993692e8601d29a27ba7b9",
+    "sqlite/package.blood": "00a6586b7eb76d35b4788e7307f5307055ea09f517270a23e108fb3f76ca4a73",
+    "tests/http/package.blood.example": "6b134ee340a339b14272ceccb671a46e853db89ec58fc8523fa13778c86cc072",
+    "tests/http/workspace.blood.example": "30acab8b9909a3cdefd360ab3036bb501c21a68a8beb42ec4ac67174ad15e8f0"
+  },
+  "build": "cc6b0fe0e87bdb17db5da5096ae3e4bc816a392dcca3f1aa0d6c35c8b02de6dc",
+  "baseline": "ce9a2015a73ea99dc65c0ad1381b67b437654a2874c2ec37acd97566aa526458"
+}

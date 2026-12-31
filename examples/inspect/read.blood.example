@@ -1,0 +1,99 @@
+namespace viewer
+
+fn number(raw: str) -> Option<u64> {
+    let n = std.num.parse_u64(raw) ?? return .None
+    if "${n}" != raw { return .None }
+    .Some(n)
+}
+
+fn add(mut out: std.bytes.Bytes, e: pulse.Observation) {
+    if out.len() > 0 { out.push_str(",") }
+    out.push_str(pulse_inspect.json_record(e))
+}
+
+// All reads are scoped to one run. A client owns its cursor. State pages
+// share one immutable cut while its changes remain replayable.
+fn read(mut v: Viewer, id: u64, body: str) -> http.Response {
+    let h = v.input.source.current.health()
+    let floor = v.input.source.current.floor()
+    let request = body.split(" ")
+    let state = true
+    let index = 0u64
+    let through = h.seq
+    let next = 0u64
+    let boundary = "initial"
+    let records = std.bytes.Bytes.with_capacity(24576)
+    if body != "open" {
+        if request.len() != 4 { return deny(400) }
+        let run = number(request[1]) ?? return deny(400)
+        let seq = number(request[2]) ?? return deny(400)
+        let extra = number(request[3]) ?? return deny(400)
+        let cut = v.cut.header()
+        if request[0] != "more" && request[0] != "after" && request[0] != "before" { return deny(400) }
+        if run != h.run {
+            boundary = "restart"
+        } else if seq > h.seq {
+            return deny(400)
+        } else if request[0] == "more" {
+            if !v.access.viewers[id].reading || cut.run != run || cut.seq != seq || cut.value != h.value ||
+                !v.input.source.current.contiguous(run,seq) {
+                boundary = if cut.value != h.value { "loss" } else { "evicted" }
+            } else {
+                if extra == 0 || extra >= cut.detail || extra % 64 != 0 { return deny(400) }
+                boundary = ""
+                index = extra
+            }
+        } else if extra != h.value {
+            boundary = "loss"
+        } else if !v.input.source.current.contiguous(run,seq) {
+            boundary = "evicted"
+        } else {
+            boundary = ""
+            state = false
+            let count = std.num.min<u64>(64,h.seq-seq)
+            let first = seq
+            if request[0] == "before" {
+                count = if seq < floor { 0 } else { std.num.min<u64>(64,seq-floor+1) }
+                first = seq-count
+            }
+            for i in 0..count {
+                let e = v.input.source.current.event(first+i+1) ?? return deny(409)
+                add(mut records,e)
+            }
+            through = first+count
+            if request[0] == "before" && first >= floor { next = first }
+        }
+    }
+    if state {
+        if index == 0 {
+            let cut = v.cut.header()
+            let held = false
+            for i in 0..v.access.viewers.len() {
+                if i != id && v.access.viewers[i].reading { held = true }
+            }
+            if !held || cut.value != h.value || !v.input.source.current.contiguous(cut.run,cut.seq) {
+                v.cut.cut(v.input.source.current)
+                for i in 0..v.access.viewers.len() { v.access.viewers[i].reading = false }
+            }
+        }
+        let cut = v.cut.header()
+        through = cut.seq
+        let end = std.num.min<u64>(index+64,cut.detail)
+        for i in index..end {
+            let row = v.cut.row(i) ?? return deny(409)
+            add(mut records,row)
+        }
+        if end < cut.detail { next = end }
+    }
+    v.access.viewers[id].reading = state && next != 0
+    let stale = v.input.source.pending() || v.now > v.input.received+1000
+    let .Ok(rows) = try std.bytes.Bytes.into_str(move records) else { return deny(500) }
+    let truncated = h.code != 0
+    let version = pulse_inspect.format_version()
+    let report = findings(v.access.viewers[id].monitor,0)
+    let history = if h.seq < floor { 0u64 } else { h.seq-floor+1 }
+    let retained = (history+h.detail)*std.mem.size_of<pulse.Observation>()
+    let reserved = v.input.source.current.reserved()
+    let text = "{\"retained\":\"${retained}\",\"reserved\":\"${reserved}\",\"version\":${version},\"run\":\"${h.run}\",\"floor\":\"${floor}\",\"high\":\"${h.seq}\",\"ns\":\"${h.ns}\",\"lost\":\"${h.value}\",\"omitted\":\"${h.limit}\",\"truncated\":${truncated},\"stale\":${stale},\"state\":${state},\"through\":\"${through}\",\"next\":\"${next}\",\"boundary\":\"${boundary}\",\"rows\":[${rows}],\"findings\":${report}}"
+    http.Response.text(200,move text).with_content_type("application/json")
+}

@@ -3,9 +3,9 @@ Lock {
     LockedDep {
       name: "html_dsl"
       url: "https://github.com/cjanietz/html.blood.git"
-      version: "1.0.0"
-      commit: "7c51a9fedac03a65240345adcac53cbd93f94d59"
-      hash: "blake3:55cd688af0e590246f2738e444df3558a2af73c59bc306e1d24a9f860b8a6880"
+      version: "2.0.0"
+      commit: "0115b2d1ff0b5d96280f8e313ec94d87a14ba665"
+      hash: "blake3:cfe22cf0c79aaf8a32b7aecb7a570e551c45f82441fd2768b022a264c4cc36bc"
     }
   ]
 }

@@ -1,0 +1,72 @@
+namespace client
+
+fn receive(mut r: pulse_inspect.Receiver, p: pulse_inspect.Packet) -> Result<pulse_inspect.Received,pulse_inspect.InvalidPacket> {
+    let bytes = std.bytes.Bytes.new()
+    pulse_inspect.pack(mut bytes, p.envelope, p.fact)
+    r.read(bytes)
+}
+
+fn pump(mut r: pulse_inspect.Receiver, mut p: pulse_inspect.Publisher, t: pulse.Trace) -> pulse_inspect.Received {
+    let packet = p.next(t) ?? { assert false; return .Idle }
+    let .Ok(step) = receive(mut r,packet) else { assert false; return .Idle }
+    step
+}
+
+test "checkpoint boundary" {
+    let t = pulse.Trace.open(42, .{ history: 3 }) ?? { assert false; return }
+    let r = pulse_inspect.Receiver.new() ?? { assert false; return }
+    let p = pulse_inspect.Publisher.new()
+    t.record(.{ kind: .Page, page: 1 })
+    t.record(.{ kind: .Installed, page: 1, root: 3, refresh: 4, value: 1 })
+    assert pump(mut r,mut p,t) == .Pending
+    t.record(.{ kind: .Installed, page: 1, root: 3, refresh: 5, value: 2 })
+    assert pump(mut r,mut p,t) == .Pending && !r.ready()
+    assert pump(mut r,mut p,t) == .Pending
+    assert pump(mut r,mut p,t) == .Initial && r.current.health().seq == 2
+    let .Some(before) = r.current.state(1) else { assert false; return }
+    assert before.value == 1
+    assert pump(mut r,mut p,t) == .Updated && p.next(t) is .None
+    let .Some(after) = r.current.state(1) else { assert false; return }
+    assert after.value == 2 && r.current.health().detail == 2
+    assert receive(mut r,.{ envelope: .Event, fact: after }) is .Err(.Order)
+    assert receive(mut r,p.heartbeat(t)) is .Ok(.Idle)
+    let bad = std.bytes.Bytes.zeroed(128)
+    assert r.read(bad) is .Err(.Version) && r.current.health().seq == 3
+    assert r.current.contiguous(42,2) && !r.current.contiguous(77,2)
+    for i in 0..5 { t.record(.{ kind: .Page, page: i+6 }) }
+    assert !t.contiguous(42,3) && t.contiguous(42,6)
+    assert pump(mut r,mut p,t) == .Pending
+    assert pump(mut r,mut p,t) == .Pending && r.current.health().seq == 3
+    // A replacement cut interrupts the previous one without installing it.
+    for i in 0..4 { t.record(.{ kind: .Page, page: i+11 }) }
+    assert pump(mut r,mut p,t) == .Pending && r.current.health().seq == 3
+    for _i in 0..11 { assert pump(mut r,mut p,t) == .Pending }
+    assert pump(mut r,mut p,t) == .Gap
+    assert r.current.health().seq == 12 && r.current.health().detail == 11
+    assert r.current.health().value == 9 && !r.current.contiguous(42,3)
+    let new_run = pulse.Trace.open(47) ?? { assert false; return }
+    new_run.record(.{ kind: .Page, page: 1 })
+    assert pump(mut r,mut p,new_run) == .Pending
+    assert pump(mut r,mut p,new_run) == .Pending
+    assert pump(mut r,mut p,new_run) == .Restart
+    assert r.current.health().run == 47 && r.current.health().seq == 1 && r.current.health().detail == 1
+    assert r.current.event(3) is .None && !r.current.contiguous(42,1)
+}
+
+test "loss while idle" {
+    let t = pulse.Trace.open(3, .{ per_turn: 1 }) ?? { assert false; return }
+    let r = pulse_inspect.Receiver.new() ?? { assert false; return }
+    let p = pulse_inspect.Publisher.new()
+    assert pump(mut r,mut p,t) == .Pending && pump(mut r,mut p,t) == .Initial
+    t.record(.{ kind: .Page, page: 1 })
+    assert pump(mut r,mut p,t) == .Updated
+    t.record(.{ kind: .Retired, page: 1 })
+    assert pump(mut r,mut p,t) == .Pending
+    assert r.current.health().detail == 1
+    assert pump(mut r,mut p,t) == .Gap
+    assert r.current.health().value == 1 && r.current.health().detail == 0
+    t.begin_turn(100)
+    t.omit(3)
+    assert receive(mut r,p.heartbeat(t)) is .Ok(.Idle)
+    assert r.current.health().limit == 3 && r.current.health().ns == 100
+}

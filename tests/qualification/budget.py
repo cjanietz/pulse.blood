@@ -7,10 +7,19 @@ from metrics import (HERE, OUT, PLAN, ROOT, environment, distribution, calibrati
                      assets, controls, profile)
 
 BASE = HERE/"baseline.json"
+PREVIOUS = HERE/"baseline-0.0.20.json"
 REFERENCE = json.loads(BASE.read_text())
 
 
+def reviewed():
+    for path, manifest in ((BASE, "target.json"), (PREVIOUS, "control.json")):
+        expected = json.loads((ROOT/"tests/inspect"/manifest).read_text())["baseline"]
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            raise ValueError(f"Unreviewed measurement budget {path.name}")
+
+
 def comparable(env):
+    reviewed()
     sys.path.insert(0,str(ROOT/"tests/http"))
     from engine import VERSIONS
     if (env != environment() or env["host"]!=REFERENCE["host"] or
@@ -25,7 +34,8 @@ def limit(name):
     if rule["direction"]=="max":
         return max(rule["samples"])+rule["tolerance"]
     assert rule["direction"]=="min"
-    return min(rule["samples"])-rule["tolerance"]
+    # The reviewed rate inputs have two decimal places. Compare unrounded measurements.
+    return round(min(rule["samples"])-rule["tolerance"], 2)
 
 
 def compare(name, value):
@@ -71,10 +81,18 @@ def evaluate(report, mode, source, *, observation=False):
 
 def negative():
     controls()
+    reviewed()
     before = BASE.read_bytes()
-    for name in ("rate","p95"):
+    previous = json.loads(PREVIOUS.read_text())
+    assert previous["compiler"] != REFERENCE["compiler"]
+    assert previous["plan_sha256"] == REFERENCE["plan_sha256"]
+    for name in ("rate", "p95"):
+        assert previous[name]["tolerance"] == REFERENCE[name]["tolerance"]
         compare(name,limit(name))
+    assert limit("p95") <= max(previous["p95"]["samples"]) + previous["p95"]["tolerance"]
+    assert limit("rate") >= round(min(previous["rate"]["samples"]) - previous["rate"]["tolerance"], 2)
     for fn in (lambda:compare("p95",limit("p95")+1),lambda:compare("rate",limit("rate")-1),
+               lambda:comparable(dict(environment(),compiler=previous["compiler"])),
                lambda:comparable(dict(environment(),host=[])),lambda:comparable({})):
         try:
             fn()

@@ -1,9 +1,15 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-before=$(mktemp)
-trap 'rm -f "$before"' EXIT
-cp package.lock "$before"
-blood pkg fetch
-cmp package.lock "$before"
+. ./tests/environment.sh
+root=$PWD
+(
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cp package.blood package.lock "$work/"
+    cd "$work"
+    pulse_fetch
+    pulse_replay "$root/package.lock"
+)
 sh tests/consumer.sh

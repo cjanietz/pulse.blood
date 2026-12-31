@@ -1,0 +1,192 @@
+namespace pulse
+
+// Shadow only active positions, without copying typed topics or their
+// tenant values. Admission failure cannot veto the real registry swap.
+struct ObservedBucket {
+    position: u64
+    topic: u64
+    label: u64
+    ordinal: u64 = 0
+    recent: [u64; 8] = [0u64; 8]
+}
+
+@derive(Copy)
+struct Coverage { topic: u64, root: u64, ordinal: u64 }
+
+@derive(Copy, Eq)
+struct Cause { code: u64 = 0, topic: u64 = 0, publication: u64 = 0, action: u64 = 0 }
+
+fn bucket_index<T: Copy + Eq>(r: Registry<T>, position: u64) -> Option<u64> {
+    for i in 0..r.observed.len() {
+        if r.observed[i].position == position { return .Some(i) }
+    }
+    .None
+}
+
+fn remove_bucket<T: Copy + Eq>(mut r: Registry<T>, position: u64) {
+    let i = r.observed.len()
+    while i > 0 {
+        i -= 1
+        if r.observed[i].position == position { let _old = try r.observed.swap_remove(i) }
+        else if r.observed[i].position > position { r.observed[i].position -= 1 }
+    }
+}
+
+fn add_watch<T: Copy + Eq>(mut r: Registry<T>, position: u64, target: Target, label: u64) {
+    let refs = r.references(target.mount, .Some(target.key))
+    if refs.root == 0 || r.covered.len() >= 2048 { r.trace.missing(); return }
+    let slot = bucket_index(r, position) ?? {
+        if r.observed.len() >= 256 { r.trace.missing(); return }
+        let topic = r.trace.allocate()
+        r.observed.push(.{ position, topic, label: if label <= 3 { label } else { 0 } })
+        r.observed.len()-1
+    }
+    let topic = r.observed[slot].topic
+    r.covered.push(.{ topic, root: refs.root, ordinal: r.observed[slot].ordinal })
+    r.trace.record(.{ kind: .Watch, page: refs.page, connection: refs.connection,
+        root: refs.root, topic, code: r.observed[slot].label })
+}
+
+fn remove_watch<T: Copy + Eq>(mut r: Registry<T>, position: u64, target: Target) {
+    let slot = bucket_index(r, position) ?? return
+    let topic = r.observed[slot].topic
+    let refs = r.references(target.mount, .Some(target.key))
+    for j in 0..r.covered.len() {
+        if r.covered[j].topic != topic || r.covered[j].root != refs.root { continue }
+        let _old = try r.covered.swap_remove(j)
+        r.trace.record(.{ kind: .Unwatch, page: refs.page, connection: refs.connection,
+            root: refs.root, topic, code: r.observed[slot].label })
+        break
+    }
+}
+
+fn observe_publication<T: Copy + Eq>(mut r: Registry<T>, position: Option<u64>,
+    source: u64, action: u64, label: u64) {
+    let publication = r.trace.allocate()
+    let alias = 0u64
+    let name = if label <= 3 { label } else { 0u64 }
+    let eligible = 0u64
+    let merged = 0u64
+    if position is .Some(i) {
+        eligible = r.buckets[i].targets.len()
+        if r.buckets[i].cursor < r.buckets[i].end || r.buckets[i].wrap > 0 { merged = 1 }
+        if bucket_index(r, i) is .Some(slot) {
+            alias = r.observed[slot].topic
+            if name == 0 { name = r.observed[slot].label }
+            r.observed[slot].ordinal += 1
+            let pos = r.observed[slot].ordinal % 8
+            r.observed[slot].recent[pos] = publication
+        } else { r.trace.missing() }
+    }
+    // A publication without subscribers gets a one-use identity. There
+    // is no live bucket to which the next subscriber could be linked.
+    if alias == 0 { alias = r.trace.allocate() }
+    r.trace.record(.{ kind: .Publication, topic: alias, publication, action,
+        code: source, value: eligible, limit: merged, detail: name })
+}
+
+fn omit_causes<T: Copy + Eq>(mut r: Registry<T>, i: u64, n: u64) {
+    r.owners[i].skipped += std.num.min<u64>(n, std.u64.MAX - r.owners[i].skipped)
+    r.trace.omit(n)
+}
+
+fn remember<T: Copy + Eq>(mut r: Registry<T>, i: u64, cause: Cause) {
+    let n = r.owners[i].count
+    for j in 0..n { if r.owners[i].causes[j] == cause { return } }
+    if n == r.trace.limits.causes {
+        omit_causes(mut r, i, 1)
+        for j in 1..n { r.owners[i].causes[j-1] = r.owners[i].causes[j] }
+        r.owners[i].causes[n-1] = cause
+    } else {
+        r.owners[i].causes[n] = cause
+        r.owners[i].count += 1
+    }
+}
+
+// One Visit per physical subscriber visit. Its count covers all intervening
+// publications. Record contributions before schedule() deduplicates targets.
+fn observe_visit<T: Copy + Eq>(mut r: Registry<T>, position: u64, target: Target) {
+    let slot = bucket_index(r, position) ?? return
+    let topic = r.observed[slot].topic
+    let high = r.observed[slot].ordinal
+    let i = owner_index(r,target.mount,.Some(target.key)) ?? return
+    let refs = r.owners[i].refs
+    for j in 0..r.covered.len() {
+        if r.covered[j].topic != topic || r.covered[j].root != refs.root { continue }
+        let count = high - r.covered[j].ordinal
+        r.covered[j].ordinal = high
+        let merged = if r.owners[i].count > 0 { 1u64 } else { 0u64 }
+        let kept = std.num.min<u64>(count, r.trace.limits.causes)
+        if count > kept { omit_causes(mut r, i, count-kept) }
+        for k in 0..kept {
+            let publication = r.observed[slot].recent[(high-kept+k+1) % 8]
+            remember(mut r, i, .{ code: 4, topic, publication })
+        }
+        r.trace.record(.{ kind: .Visit, page: refs.page, connection: refs.connection, root: refs.root,
+            topic, publication: if count > 0 { r.observed[slot].recent[high % 8] } else { 0 },
+            code: merged, value: count, limit: count-kept })
+        return
+    }
+}
+
+@derive(Copy, Eq)
+pub enum RefreshReason { Initial, Synchronize, Private, Route, Recovery, Explicit }
+
+pub fn Registry.reason<T: Copy + Eq>(mut r: Registry<T>, page: Mount, key: Option<u64>,
+    reason: RefreshReason, action: u64 = 0) {
+    if !r.trace.active() { return }
+    let code: u64 = match reason {
+        .Initial => 1
+        .Synchronize => 2
+        .Private => 3
+        .Route => 5
+        .Recovery => 6
+        .Explicit => 7
+    }
+    for i in 0..r.owners.len() {
+        let refs = r.owners[i].refs
+        if refs.root == 0 || r.owners[i].target.mount != page { continue }
+        if key is .Some(k) && k != r.owners[i].target.key { continue }
+        remember(mut r, i, .{ code, action })
+        if reason == .Private && action != 0 {
+            r.trace.record(.{ kind: .Private, page: refs.page, connection: refs.connection, root: refs.root, action })
+        }
+    }
+}
+
+// Freeze a selection once, before the first read. Retries reference the
+// same refresh. A later publication belongs to a later selection.
+pub fn Registry.select_refresh<T: Copy + Eq>(mut r: Registry<T>, page: Mount, key: u64) {
+    let i = owner_index(r, page, .Some(key)) ?? return
+    let refs = r.owners[i].refs
+    let refresh = r.trace.allocate()
+    r.owners[i].refresh = refresh
+    let count = r.owners[i].count
+    for j in 0..std.num.max<u64>(1,count) {
+        let why = if count == 0 { Cause {} } else { r.owners[i].causes[j] }
+        r.trace.record(.{ kind: .Selected, page: refs.page, connection: refs.connection,
+            root: refs.root, refresh, code: why.code, action: why.action,
+            publication: why.publication, topic: why.topic, value: count, limit: r.owners[i].skipped })
+    }
+    r.owners[i].count = 0
+    r.owners[i].skipped = 0
+}
+
+pub fn Registry.refresh_id<T: Copy + Eq>(r: Registry<T>, page: Mount, key: u64) -> u64 {
+    let i = owner_index(r, page, .Some(key)) ?? return 0
+    r.owners[i].refresh
+}
+
+fn discard_pending<T: Copy + Eq>(mut r: Registry<T>, page: Mount) {
+    for i in 0..r.owners.len() {
+        let refs = r.owners[i].refs
+        if r.owners[i].target.mount != page { continue }
+        if r.owners[i].count > 0 {
+            r.trace.record(.{ kind: .Discarded, page: refs.page, connection: refs.connection,
+                root: refs.root, value: r.owners[i].count, limit: r.owners[i].skipped })
+        }
+        r.owners[i].count = 0
+        r.owners[i].skipped = 0
+        r.owners[i].refresh = 0
+    }
+}

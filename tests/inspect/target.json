@@ -1,0 +1,15 @@
+{
+  "original": "617c8e8e771cd521436a0160a7335eac33cd1c949bee8f4d7ce99587e6a12b60",
+  "sha256": {
+    "package.blood": "18c855d1469f42999367e7be796db5c46ba94c2b42c704baf71a3ec7838e1e10",
+    "package.lock": "e2cb6ca806a4a8ec852f1d33ba73c085d69e7163a3d18e9ee7229474e3af236b",
+    "http/package.blood": "340e423bcfddce2ba33bdadfff96f323a549feefa2ea495129a4bd460da20b1c",
+    "http/lib.blood": "02d24743021a1db166e2524cdfe755382a9d3d35239efa0b3944a9da86703a7a",
+    "tests/http/package.blood.example": "07b3c817051b43fea6fdd14f92c1ff4986468db729284bd5e5fbd32db9910a41",
+    "tests/http/package.lock": "05bbc364c0a4a37fa56425b66f41cc8b62a5d2bc0581399f08514ee30da2406b",
+    "tests/storage/package.blood.example": "287baf07953bd46fec492c2f1839053d4df59a0feef6b5613e4684f2a48f1101",
+    "tests/storage/package.lock": "53a5c52d0726932ed2768fbed186bdfa6685f333fd79bad4ca733a18e1650dfd"
+  },
+  "build": "12515ae9e2b2d2b4064c0b149e97bf28edfb5f89dc00a53d8219d2772281febe",
+  "baseline": "98ca0547e87d2c807fe9fba8206e7116a4d094d7389b869b64f466a7d3885c20"
+}

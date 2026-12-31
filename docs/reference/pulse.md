@@ -92,7 +92,9 @@ Borrow the builder only inside the callback. Consume a finished value once. Disc
 [Guide](../rendering.md) · [Client](../../examples/seat-view.blood.example)
 
 - `pulse.Batch` (struct) — `pub struct Batch<T: Copy + Eq>`
+- `pulse.Batch.executed` (fn) — `pub fn Batch.executed<T: Copy + Eq>(b: Batch<T>, key: u64) -> bool`
 - `pulse.Batch.region` (fn) — `pub fn Batch.region<T: Copy + Eq>(mut b: Batch<T>, key: u64, limit: u64, body: (mut View<T>) -> ())`
+- `pulse.Batch.render_region` (fn) — `pub fn Batch.render_region<T: Copy + Eq>(mut b: Batch<T>, key: u64, limit: u64, body: (mut View<T>) -> ()) -> bool`
 - `pulse.Batch.select` (fn) — `pub fn Batch.select<T: Copy + Eq>(mut b: Batch<T>, keys: [u64])`
 - `pulse.Eq_for_RenderFailure` (impl) — `impl Eq for pulse.RenderFailure`
 - `pulse.Region` (struct) — `pub struct Region<T: Copy + Eq>`
@@ -100,6 +102,9 @@ Borrow the builder only inside the callback. Consume a finished value once. Disc
 - `pulse.Region.field.key` (field) — `key: u64`
 - `pulse.Region.field.revision` (field) — `revision: u64`
 - `pulse.Region.field.watches` (field) — `watches: Vec<T>`
+- `pulse.RegionSize` (struct) — `pub struct RegionSize`
+- `pulse.RegionSize.field.bytes` (field) — `bytes: u64`
+- `pulse.RegionSize.field.revision` (field) — `revision: u64`
 - `pulse.RenderFailure` (enum) — `pub enum RenderFailure`
 - `pulse.RenderFailure.variant.Duplicate` (variant) — `Duplicate`
 - `pulse.RenderFailure.variant.Html` (variant) — `Html(html_dsl.LimitedError)`
@@ -110,6 +115,7 @@ Borrow the builder only inside the callback. Consume a finished value once. Disc
 - `pulse.Screen` (struct) — `pub struct Screen<T: Copy + Eq>`
 - `pulse.Screen.begin` (fn) — `pub fn Screen.begin<T: Copy + Eq>(s: Screen<T>, only: Option<u64> = .None) -> Batch<T>`
 - `pulse.Screen.install` (fn) — `pub fn Screen.install<T: Copy + Eq>(mut s: Screen<T>, pages: Pages, scope: Scope, now: u64, move batch: Batch<T>, document: Option<u64> = .None, committed: bool = false, title: str = "Pulse") -> Result<html_dsl.Html, RenderFailure>`
+- `pulse.Screen.installed_size` (fn) — `pub fn Screen.installed_size<T: Copy + Eq>(s: Screen<T>, pages: Pages, scope: Scope, now: u64, key: u64) -> Option<RegionSize>`
 - `pulse.Screen.snapshot` (fn) — `pub fn Screen.snapshot<T: Copy + Eq>(s: Screen<T>, pages: Pages, scope: Scope, now: u64, key: u64) -> Option<Region<T>>`
 - `pulse.View` (struct) — `pub struct View<T: Copy + Eq>`
 - `pulse.View.claim` (fn) — `pub fn View.claim<T: Copy + Eq>(mut v: View<T>, id: str)`
@@ -193,7 +199,11 @@ Publish typed interests after a change. Treat overflow as a reason to resynchron
 - `pulse.Registry.begin` (fn) — `pub fn Registry.begin<T: Copy + Eq>(r: Registry<T>, sc: Screen<T>, only: Option<u64> = .None) -> Batch<T>`
 - `pulse.Registry.busy` (fn) — `pub fn Registry.busy<T: Copy + Eq>(r: Registry<T>) -> bool`
 - `pulse.Registry.committed` (fn) — `pub fn Registry.committed<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, result: Outcome<T>)`
+- `pulse.Registry.committed_by` (fn) — `pub fn Registry.committed_by<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, result: Outcome<T>, action: u64, label: (T) -> u64)`
+- `pulse.Registry.feed_entry` (fn) — `pub fn Registry.feed_entry<T: Copy + Eq>(mut r: Registry<T>, change: Publication<T>, label: u64)`
+- `pulse.Registry.field.trace` (field) — `trace: Trace = .{}`
 - `pulse.Registry.install` (fn) — `pub fn Registry.install<T: Copy + Eq>(mut r: Registry<T>, mut sc: Screen<T>, pages: Pages, scope: Scope, now: u64, move batch: Batch<T>, document: Option<u64> = .None) -> Result<html_dsl.Html, RenderFailure>`
+- `pulse.Registry.install_labeled` (fn) — `pub fn Registry.install_labeled<T: Copy + Eq>(mut r: Registry<T>, mut sc: Screen<T>, pages: Pages, scope: Scope, now: u64, move batch: Batch<T>, document: Option<u64>, label: (T) -> u64) -> Result<html_dsl.Html, RenderFailure>`
 - `pulse.Registry.len` (fn) — `pub fn Registry.len<T: Copy + Eq>(r: Registry<T>) -> u64`
 - `pulse.Registry.next_overflow` (fn) — `pub fn Registry.next_overflow<T: Copy + Eq>(mut r: Registry<T>) -> Option<Mount>`
 - `pulse.Registry.next_target` (fn) — `pub fn Registry.next_target<T: Copy + Eq>(mut r: Registry<T>) -> Option<Target>`
@@ -265,3 +275,117 @@ Settle results against the current owner. Read from durable state after a feed g
 - `pulse.StoreError.variant.Failure` (variant) — `Failure`
 - `pulse.StoreError.variant.Invalid` (variant) — `Invalid`
 - `pulse.StoreError.variant.Uncertain` (variant) — `Uncertain`
+
+## Observation and attribution
+
+Opt in on a fresh registry. Use temporary references only and treat a gap as incomplete evidence.
+
+[Guide](../inspector.md) · [Client](../../tests/inspect/membership.blood.example)
+
+- `pulse.Checkpoint` (struct) — `pub struct Checkpoint`
+- `pulse.Checkpoint.accept` (fn) — `pub fn Checkpoint.accept(mut c: Checkpoint, e: Observation) -> bool`
+- `pulse.Checkpoint.begin` (fn) — `pub fn Checkpoint.begin(mut c: Checkpoint, header: Observation) -> bool`
+- `pulse.Checkpoint.cut` (fn) — `pub fn Checkpoint.cut(mut c: Checkpoint, t: Trace, lost: u64 = 0)`
+- `pulse.Checkpoint.header` (fn) — `pub fn Checkpoint.header(c: Checkpoint) -> Observation`
+- `pulse.Checkpoint.new` (fn) — `pub fn Checkpoint.new() -> Checkpoint`
+- `pulse.Checkpoint.row` (fn) — `pub fn Checkpoint.row(c: Checkpoint, i: u64) -> Option<Observation>`
+- `pulse.Eq_for_Observation` (impl) — `impl Eq for pulse.Observation`
+- `pulse.Eq_for_ObservationKind` (impl) — `impl Eq for pulse.ObservationKind`
+- `pulse.Eq_for_References` (impl) — `impl Eq for pulse.References`
+- `pulse.Eq_for_RefreshReason` (impl) — `impl Eq for pulse.RefreshReason`
+- `pulse.Observation` (struct) — `pub struct Observation`
+- `pulse.Observation.field.action` (field) — `action: u64 = 0`
+- `pulse.Observation.field.code` (field) — `code: u64 = 0`
+- `pulse.Observation.field.connection` (field) — `connection: u64 = 0`
+- `pulse.Observation.field.detail` (field) — `detail: u64 = 0`
+- `pulse.Observation.field.kind` (field) — `kind: ObservationKind`
+- `pulse.Observation.field.limit` (field) — `limit: u64 = 0`
+- `pulse.Observation.field.ns` (field) — `ns: u64 = 0`
+- `pulse.Observation.field.page` (field) — `page: u64 = 0`
+- `pulse.Observation.field.publication` (field) — `publication: u64 = 0`
+- `pulse.Observation.field.refresh` (field) — `refresh: u64 = 0`
+- `pulse.Observation.field.root` (field) — `root: u64 = 0`
+- `pulse.Observation.field.run` (field) — `run: u64 = 0`
+- `pulse.Observation.field.seq` (field) — `seq: u64 = 0`
+- `pulse.Observation.field.topic` (field) — `topic: u64 = 0`
+- `pulse.Observation.field.value` (field) — `value: u64 = 0`
+- `pulse.ObservationKind` (enum) — `pub enum ObservationKind`
+- `pulse.ObservationKind.variant.Ack` (variant) — `Ack`
+- `pulse.ObservationKind.variant.Action` (variant) — `Action`
+- `pulse.ObservationKind.variant.Attached` (variant) — `Attached`
+- `pulse.ObservationKind.variant.Attempt` (variant) — `Attempt`
+- `pulse.ObservationKind.variant.Batch` (variant) — `Batch`
+- `pulse.ObservationKind.variant.Decision` (variant) — `Decision`
+- `pulse.ObservationKind.variant.Detached` (variant) — `Detached`
+- `pulse.ObservationKind.variant.Discarded` (variant) — `Discarded`
+- `pulse.ObservationKind.variant.Encoded` (variant) — `Encoded`
+- `pulse.ObservationKind.variant.Failed` (variant) — `Failed`
+- `pulse.ObservationKind.variant.Feed` (variant) — `Feed`
+- `pulse.ObservationKind.variant.Health` (variant) — `Health`
+- `pulse.ObservationKind.variant.Installed` (variant) — `Installed`
+- `pulse.ObservationKind.variant.Invalidated` (variant) — `Invalidated`
+- `pulse.ObservationKind.variant.Loss` (variant) — `Loss`
+- `pulse.ObservationKind.variant.Overflow` (variant) — `Overflow`
+- `pulse.ObservationKind.variant.Page` (variant) — `Page`
+- `pulse.ObservationKind.variant.Private` (variant) — `Private`
+- `pulse.ObservationKind.variant.Publication` (variant) — `Publication`
+- `pulse.ObservationKind.variant.Push` (variant) — `Push`
+- `pulse.ObservationKind.variant.Queue` (variant) — `Queue`
+- `pulse.ObservationKind.variant.Rendered` (variant) — `Rendered`
+- `pulse.ObservationKind.variant.Response` (variant) — `Response`
+- `pulse.ObservationKind.variant.Retired` (variant) — `Retired`
+- `pulse.ObservationKind.variant.Selected` (variant) — `Selected`
+- `pulse.ObservationKind.variant.Sync` (variant) — `Sync`
+- `pulse.ObservationKind.variant.Unwatch` (variant) — `Unwatch`
+- `pulse.ObservationKind.variant.Visit` (variant) — `Visit`
+- `pulse.ObservationKind.variant.Watch` (variant) — `Watch`
+- `pulse.References` (struct) — `pub struct References`
+- `pulse.References.field.connection` (field) — `connection: u64 = 0`
+- `pulse.References.field.label` (field) — `label: u64 = 0`
+- `pulse.References.field.page` (field) — `page: u64 = 0`
+- `pulse.References.field.root` (field) — `root: u64 = 0`
+- `pulse.RefreshReason` (enum) — `pub enum RefreshReason`
+- `pulse.RefreshReason.variant.Explicit` (variant) — `Explicit`
+- `pulse.RefreshReason.variant.Initial` (variant) — `Initial`
+- `pulse.RefreshReason.variant.Private` (variant) — `Private`
+- `pulse.RefreshReason.variant.Recovery` (variant) — `Recovery`
+- `pulse.RefreshReason.variant.Route` (variant) — `Route`
+- `pulse.RefreshReason.variant.Synchronize` (variant) — `Synchronize`
+- `pulse.Registry.connect_trace` (fn) — `pub fn Registry.connect_trace<T: Copy + Eq>(mut r: Registry<T>, page: Mount) -> References`
+- `pulse.Registry.forget` (fn) — `pub fn Registry.forget<T: Copy + Eq>(mut r: Registry<T>, page: Mount)`
+- `pulse.Registry.label_root` (fn) — `pub fn Registry.label_root<T: Copy + Eq>(mut r: Registry<T>, page: Mount, key: u64, label: u64)`
+- `pulse.Registry.observe` (fn) — `pub fn Registry.observe<T: Copy + Eq>(mut r: Registry<T>, run: u64, limits: TraceLimits = .{}) -> bool`
+- `pulse.Registry.reason` (fn) — `pub fn Registry.reason<T: Copy + Eq>(mut r: Registry<T>, page: Mount, key: Option<u64>, reason: RefreshReason, action: u64 = 0)`
+- `pulse.Registry.references` (fn) — `pub fn Registry.references<T: Copy + Eq>(r: Registry<T>, page: Mount, key: Option<u64> = .None) -> References`
+- `pulse.Registry.refresh_id` (fn) — `pub fn Registry.refresh_id<T: Copy + Eq>(r: Registry<T>, page: Mount, key: u64) -> u64`
+- `pulse.Registry.select_refresh` (fn) — `pub fn Registry.select_refresh<T: Copy + Eq>(mut r: Registry<T>, page: Mount, key: u64)`
+- `pulse.Registry.stop_observing` (fn) — `pub fn Registry.stop_observing<T: Copy + Eq>(mut r: Registry<T>)`
+- `pulse.Registry.synchronized` (fn) — `pub fn Registry.synchronized<T: Copy + Eq>(mut r: Registry<T>, page: Mount)`
+- `pulse.Registry.trace_close` (fn) — `pub fn Registry.trace_close<T: Copy + Eq>(mut r: Registry<T>, page: Mount, reason: u64)`
+- `pulse.Registry.trace_join` (fn) — `pub fn Registry.trace_join<T: Copy + Eq>(mut r: Registry<T>, page: Mount)`
+- `pulse.Registry.track` (fn) — `pub fn Registry.track<T: Copy + Eq>(mut r: Registry<T>, page: Mount, keys: [u64]) -> u64`
+- `pulse.Trace` (struct) — `pub struct Trace`
+- `pulse.Trace.active` (fn) — `pub fn Trace.active(t: Trace) -> bool`
+- `pulse.Trace.allocate` (fn) — `pub fn Trace.allocate(mut t: Trace) -> u64`
+- `pulse.Trace.begin_turn` (fn) — `pub fn Trace.begin_turn(mut t: Trace, ns: u64)`
+- `pulse.Trace.contiguous` (fn) — `pub fn Trace.contiguous(t: Trace, run: u64, after: u64) -> bool`
+- `pulse.Trace.event` (fn) — `pub fn Trace.event(t: Trace, seq: u64) -> Option<Observation>`
+- `pulse.Trace.floor` (fn) — `pub fn Trace.floor(t: Trace) -> u64`
+- `pulse.Trace.health` (fn) — `pub fn Trace.health(t: Trace) -> Observation`
+- `pulse.Trace.heartbeat` (fn) — `pub fn Trace.heartbeat(mut t: Trace, h: Observation) -> bool`
+- `pulse.Trace.identity` (fn) — `pub fn Trace.identity(t: Trace) -> u64`
+- `pulse.Trace.lost` (fn) — `pub fn Trace.lost(mut t: Trace)`
+- `pulse.Trace.omit` (fn) — `pub fn Trace.omit(mut t: Trace, count: u64)`
+- `pulse.Trace.open` (fn) — `pub fn Trace.open(run: u64, limits: TraceLimits = .{}) -> Option<Trace>`
+- `pulse.Trace.record` (fn) — `pub fn Trace.record(mut t: Trace, fact: Observation)`
+- `pulse.Trace.replay` (fn) — `pub fn Trace.replay(mut t: Trace, e: Observation) -> bool`
+- `pulse.Trace.reserved` (fn) — `pub fn Trace.reserved(t: Trace) -> u64`
+- `pulse.Trace.restore` (fn) — `pub fn Trace.restore(mut t: Trace, mut c: Checkpoint, end: Observation) -> bool`
+- `pulse.Trace.state` (fn) — `pub fn Trace.state(t: Trace, i: u64) -> Option<Observation>`
+- `pulse.Trace.timestamp` (fn) — `pub fn Trace.timestamp(mut t: Trace, ns: u64)`
+- `pulse.TraceLimits` (struct) — `pub struct TraceLimits`
+- `pulse.TraceLimits.field.bytes` (field) — `bytes: u64 = 4194304`
+- `pulse.TraceLimits.field.causes` (field) — `causes: u64 = 8`
+- `pulse.TraceLimits.field.history` (field) — `history: u64 = 4096`
+- `pulse.TraceLimits.field.live` (field) — `live: u64 = 4096`
+- `pulse.TraceLimits.field.per_turn` (field) — `per_turn: u64 = 4096`

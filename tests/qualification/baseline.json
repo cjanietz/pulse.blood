@@ -5,19 +5,19 @@
     "27",
     "Apple M4 Max"
   ],
-  "compiler": "blood 0.0.20 (#9858feae, store vintage #c0ae8ad1)",
+  "compiler": "blood 0.0.25 (store vintage #e480e909)",
   "engine": "145.0.7632.6",
   "workload": "memory",
   "runs": 3,
   "minimum": 1000,
-  "review": "Three fresh release processes on the reference laptop. Bound each run against the worst observed result with one additional 60 Hz frame for scheduling and a 20 percent rate allowance. Reassess after workload or toolchain changes.",
+  "review": "Three fresh release processes on the reference laptop. Bound each run against the worst observed result with one additional 60 Hz frame for scheduling. Keep the 20 percent rate allowance capped at the original 7.69 writes/s, about 19.28 percent of the new minimum. Reassess after workload or toolchain changes.",
   "p95": {
     "unit": "ns",
     "direction": "max",
     "samples": [
-      37271375,
-      24439584,
-      24665416
+      24835167,
+      24726667,
+      24588333
     ],
     "tolerance": 16666667
   },
@@ -25,9 +25,9 @@
     "unit": "writes/s",
     "direction": "min",
     "samples": [
-      38.41,
-      39.83,
-      39.41
+      39.91,
+      39.99,
+      39.88
     ],
     "tolerance": 7.69
   },

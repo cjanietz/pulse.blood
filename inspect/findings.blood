@@ -1,0 +1,407 @@
+namespace pulse_inspect
+
+@derive(Copy, Eq)
+pub enum Condition { Active, Historical, Resolved, Ended, Incomplete, Stale }
+
+@derive(Copy)
+pub struct Finding {
+    id: u64
+    rule: u64
+    scope: u64
+    status: Condition
+    opened: u64
+    updated: u64
+    first: u64
+    evidence: u64
+    value: u64
+    budget: u64
+    threshold: u64
+    window_ms: u64
+    current: u64
+}
+
+// A region or reattachment sample contributes one and keeps the owning
+// page for retirement. A loss sample instead carries its counter delta.
+@derive(Copy)
+struct Sample { rule: u64, scope: u64, ns: u64, seq: u64, value: u64 }
+
+@derive(Copy)
+struct Streak { page: u64, count: u64, seq: u64 }
+
+// One reference monitor is kept warm from the first source packet.
+// A new viewer copies its bounded history and can tune rules independently.
+pub struct Monitor {
+    priv settings: Settings
+    priv findings: Vec<Finding>
+    priv samples: Vec<Sample>
+    priv streaks: Vec<Streak>
+    priv start: u64 = 0
+    priv serial: u64 = 0
+    priv run: u64 = 0
+    priv after: u64 = 0
+    priv ns: u64 = 0
+    priv dropped: u64 = 0
+    priv omitted: u64 = 0
+    priv gaps: [u64; 10] = [0u64; 10]
+    priv recount_due: [bool; 10] = [false; 10]
+    priv unknown_sync: bool = false
+    priv limited: bool = false
+    priv due: u64 = 0
+}
+
+pub fn Monitor.new() -> Monitor {
+    Monitor { settings: Settings.defaults(), findings: Vec.with_capacity<Finding>(128),
+        samples: Vec.with_capacity<Sample>(4096), streaks: Vec.with_capacity<Streak>(128) }
+}
+
+pub fn Monitor.reserved(m: Monitor) -> u64 {
+    std.mem.size_of<Monitor>() + m.findings.cap()*std.mem.size_of<Finding>() +
+        m.samples.cap()*std.mem.size_of<Sample>() + m.streaks.cap()*std.mem.size_of<Streak>()
+}
+
+pub fn Monitor.viewer(m: Monitor) -> Monitor {
+    let other = Monitor.new()
+    other.settings = m.settings
+    other.start = m.start
+    other.serial = m.serial
+    other.run = m.run
+    other.after = m.after
+    other.ns = m.ns
+    other.dropped = m.dropped
+    other.omitted = m.omitted
+    other.gaps = m.gaps
+    other.recount_due = m.recount_due
+    other.unknown_sync = m.unknown_sync
+    other.limited = m.limited
+    other.due = m.due
+    for f in m.findings { other.findings.push(f) }
+    for p in m.samples { other.samples.push(p) }
+    for s in m.streaks { other.streaks.push(s) }
+    move other
+}
+
+pub fn Monitor.config(m: Monitor) -> Settings { m.settings }
+pub fn Monitor.len(m: Monitor) -> u64 { m.findings.len() }
+pub fn Monitor.limited(m: Monitor) -> bool { m.limited }
+pub fn Monitor.at(m: Monitor, index: u64) -> Option<Finding> {
+    if index >= m.findings.len() { return .None }
+    .Some(m.findings[index])
+}
+
+fn plus(a: u64, b: u64) -> u64 { a + std.num.min<u64>(std.u64.MAX-a,b) }
+
+fn current(m: Monitor, id: u64, scope: u64) -> Option<u64> {
+    let i = m.findings.len()
+    while i > 0 {
+        i -= 1
+        let f = m.findings[i]
+        if f.rule == id && f.scope == scope && !(f.status is .Resolved | .Ended) { return .Some(i) }
+    }
+    .None
+}
+
+// Compare the integer queue length directly to ceil(limit * percent / 100).
+// Splitting the product also works for a limit of u64.MAX.
+fn crosses(id: u64, value: u64, budget: u64, threshold: u64) -> bool {
+    if id != 6 { return value >= threshold }
+    budget != 0 && value >= budget/100*threshold + (budget%100*threshold+99)/100
+}
+
+fn Monitor.evaluate(mut m: Monitor, id: u64, scope: u64, seq: u64, value: u64, budget: u64 = 0) {
+    let threshold = m.settings.threshold(id)
+    let hit = crosses(id,value,budget,threshold)
+    let single = id == 1 || id == 2 || id == 3 || id == 5
+    if current(m,id,scope) is .Some(i) {
+        if !hit && single { return }
+        m.findings[i].current = value
+        m.findings[i].updated = m.ns
+        if !hit { m.findings[i].status = .Resolved; return }
+        m.findings[i].status = if single { .Historical } else { .Active }
+        m.findings[i].value = value
+        m.findings[i].budget = budget
+        m.findings[i].evidence = seq
+        return
+    }
+    if !hit { return }
+    // Keep an independent slot for the loss rule even under pressure.
+    if m.findings.len() >= (if id == 10 { 128u64 } else { 127u64 }) {
+        // Retire old history before active findings. Never synthesize
+        // recovery when the remaining set is entirely active.
+        let old: Option<u64> = .None
+        for i in 0..m.findings.len() {
+            if m.findings[i].status is .Resolved | .Ended | .Historical { old = .Some(i); break }
+        }
+        let i = old ?? { m.limited = true; return }
+        let _removed = try m.findings.remove(i)
+    }
+    if m.serial == std.u64.MAX { m.limited = true; return }
+    m.serial += 1
+    m.findings.push(.{ id: m.serial, rule: id, scope, status: if single { .Historical } else { .Active },
+        opened: m.ns, updated: m.ns, first: seq, evidence: seq, value, budget, current: value,
+        threshold, window_ms: m.settings.window(id) })
+}
+
+fn Monitor.condition(mut m: Monitor, id: u64, scope: u64, status: Condition) {
+    let i = current(m,id,scope) ?? return
+    m.findings[i].status = status
+    m.findings[i].updated = m.ns
+}
+
+// An unknown prefix expires only once the entire window lies after it.
+// A nonzero marker encodes time + 1 so the test clock may start at zero.
+pub fn Monitor.incomplete(m: Monitor, id: u64) -> bool {
+    if id == 0 || id > 10 { return true }
+    if id == 8 { return m.unknown_sync }
+    if m.gaps[id-1] == 0 { return false }
+    m.ns < plus(m.gaps[id-1]-1,m.settings.window(id)*1000000)
+}
+
+fn Monitor.schedule(mut m: Monitor, due: u64) {
+    if m.due == 0 || due < m.due { m.due = due }
+}
+
+fn Monitor.interrupt(mut m: Monitor, id: u64, ns: u64) {
+    m.gaps[id-1] = std.num.max<u64>(m.gaps[id-1], plus(ns,1))
+    if !m.incomplete(id) { return }
+    m.recount_due[id-1] = true
+    m.schedule(plus(m.gaps[id-1]-1,m.settings.window(id)*1000000))
+    for i in 0..m.findings.len() {
+        if m.findings[i].rule == id && m.findings[i].status == .Active { m.findings[i].status = .Incomplete }
+    }
+}
+
+fn Monitor.window(mut m: Monitor, id: u64, scope: u64) {
+    if m.incomplete(id) { return }
+    let width = m.settings.window(id)*1000000
+    let value = 0u64
+    let evidence = 0u64
+    let oldest = 0u64
+    let i = m.samples.len()
+    while i > 0 {
+        i -= 1
+        let p = m.samples[(m.start+i)%m.samples.len()]
+        if m.ns-p.ns >= width { break }
+        if p.rule != id || p.scope != scope { continue }
+        if value == 0 { evidence = p.seq }
+        value = plus(value,if id == 10 { p.value } else { 1 })
+        oldest = p.ns
+    }
+    m.evaluate(id,scope,evidence,value)
+    if value >= m.settings.threshold(id) { m.schedule(plus(oldest,width)) }
+}
+
+fn Monitor.add_sample(mut m: Monitor, id: u64, scope: u64, seq: u64, amount: u64) {
+    let point = Sample { rule: id, scope, ns: m.ns, seq, value: amount }
+    if m.samples.len() == 4096 {
+        let old = m.samples[m.start]
+        if old.rule != 0 { m.interrupt(old.rule,old.ns) }
+        m.samples[m.start] = point
+        m.start = (m.start+1)%4096
+    } else { m.samples.push(point) }
+    m.window(id,scope)
+}
+
+fn Monitor.recount(mut m: Monitor, id: u64) {
+    if m.incomplete(id) {
+        m.recount_due[id-1] = true
+        m.schedule(plus(m.gaps[id-1]-1,m.settings.window(id)*1000000))
+        return
+    }
+    for i in 0..m.findings.len() {
+        let f = m.findings[i]
+        if f.rule == id && (f.status is .Active | .Incomplete) { m.window(id,f.scope) }
+    }
+    if !m.recount_due[id-1] { return }
+    // A window that has just become complete may cross for the first time.
+    // Keep the gap timestamp in case a viewer later widens the window.
+    m.recount_due[id-1] = false
+    let i = m.samples.len()
+    while i > 0 {
+        i -= 1
+        let p = m.samples[(m.start+i)%m.samples.len()]
+        if m.ns-p.ns >= m.settings.window(id)*1000000 { break }
+        if p.rule == id && current(m,id,p.scope) is .None { m.window(id,p.scope) }
+    }
+}
+
+fn Monitor.tick(mut m: Monitor, ns: u64) {
+    if ns < m.ns { return }
+    m.ns = ns
+    if m.due == 0 || ns < m.due { return }
+    m.due = 0
+    m.recount(4)
+    m.recount(7)
+    m.recount(10)
+}
+
+fn Monitor.streak(mut m: Monitor, page: u64, seq: u64, success: bool, unknown: bool = false) {
+    for i in 0..m.streaks.len() {
+        let s = m.streaks[i]
+        if s.page != page { continue }
+        // MAX is an unknown prefix. Only an observed ready handoff
+        // resets it, never an attach or a missing sample.
+        if !success && s.count == std.u64.MAX { return }
+        let count = if success { 0u64 } else { plus(s.count,1) }
+        m.streaks[i] = .{ page, count, seq }
+        m.evaluate(8,page,seq,count)
+        if s.count == std.u64.MAX { m.sync_status() }
+        return
+    }
+    if m.streaks.len() == 128 { m.limited = true; return }
+    let count = if unknown { std.u64.MAX } else if success { 0u64 } else { 1u64 }
+    m.streaks.push(.{ page, count, seq })
+    if unknown { m.unknown_sync = true }
+    else { m.evaluate(8,page,seq,count) }
+}
+
+fn Monitor.sync_status(mut m: Monitor) {
+    m.unknown_sync = false
+    for s in m.streaks {
+        if s.count == std.u64.MAX { m.unknown_sync = true; return }
+    }
+}
+
+fn Monitor.observe(mut m: Monitor, e: pulse.Observation) {
+    m.tick(e.ns)
+    match e.kind {
+        .Rendered => { if e.code == 1 { m.evaluate(1,e.seq,e.seq,e.value) } }
+        .Encoded => { if e.code == 1 || e.code == 2 { m.evaluate(2,e.seq,e.seq,e.value) } }
+        .Attempt => { if e.value > 0 { m.evaluate(3,e.refresh,e.seq,e.value) } }
+        .Installed => { if e.code == 1 { m.add_sample(4,e.root,e.seq,e.page) } }
+        .Publication => m.evaluate(5,e.publication,e.seq,e.value)
+        .Queue => {
+            if e.limit == 0 { m.condition(6,e.connection,.Incomplete) }
+            else { m.evaluate(6,e.connection,e.seq,e.value,e.limit) }
+        }
+        .Detached => m.condition(6,e.connection,.Ended)
+        .Attached => { if e.code == 1 { m.add_sample(7,e.page,e.seq,e.page) } }
+        .Page => m.streak(e.page,e.seq,true)
+        .Retired => {
+            // Invalidate rate samples in place so changing a threshold or
+            // window cannot reopen a retired region or page.
+            for i in 0..m.samples.len() {
+                let p = m.samples[i]
+                if (p.rule == 4 || p.rule == 7) && p.value == e.page {
+                    if p.rule == 4 { m.condition(4,p.scope,.Ended) }
+                    m.samples[i].rule = 0
+                }
+            }
+            m.condition(7,e.page,.Ended)
+            m.condition(8,e.page,.Ended)
+            for i in 0..m.streaks.len() {
+                if m.streaks[i].page == e.page {
+                    let _gone = try m.streaks.swap_remove(i)
+                    m.sync_status()
+                    break
+                }
+            }
+        }
+        .Sync => {
+            if e.code == 1 || e.code == 2 { m.streak(e.page,e.seq,e.code == 1) }
+        }
+        .Feed => {
+            if e.code == 2 || e.limit == 0 { m.condition(9,0,.Stale) }
+            else { m.evaluate(9,0,e.seq,e.value) }
+        }
+        _ => {}
+    }
+}
+
+fn Monitor.gap(mut m: Monitor, t: pulse.Trace, ns: u64) {
+    m.ns = ns
+    m.interrupt(4,ns)
+    m.interrupt(7,ns)
+    m.streaks.clear()
+    m.unknown_sync = false
+    for i in 0..m.findings.len() {
+        let f = m.findings[i]
+        if f.status == .Active && (f.rule == 6 || f.rule == 8 || f.rule == 9) {
+            m.findings[i].status = .Incomplete
+        }
+    }
+    for i in 0..t.health().detail {
+        let e = t.state(i) ?? continue
+        if e.kind == .Page && e.seq < t.floor() { m.streak(e.page,e.seq,false,true) }
+        if e.kind == .Queue && e.limit > 0 && e.seq < t.floor() { m.evaluate(6,e.connection,e.seq,e.value,e.limit) }
+        if e.kind == .Feed && e.seq < t.floor() {
+            if e.code == 2 || e.limit == 0 { m.condition(9,0,.Stale) }
+            else { m.evaluate(9,0,e.seq,e.value) }
+        }
+    }
+}
+
+// Use the producer's clock even for idle expiry. Replaying a read never
+// counts an event twice. Reserved counters survive a completely full ring.
+pub fn Monitor.update(mut m: Monitor, t: pulse.Trace) {
+    let h = t.health()
+    if h.run == 0 { return }
+    if m.run != 0 && h.run != m.run { m = Monitor.new() }
+    m.run = h.run
+    if h.ns < m.ns || h.seq < m.after || h.value < m.dropped || h.limit < m.omitted { return }
+    let missing = !t.contiguous(m.run,m.after) || m.dropped != h.value
+    if missing {
+        let first = t.event(t.floor())
+        let since = if first is .Some(e) { std.num.max<u64>(m.ns,e.ns) } else { h.ns }
+        m.gap(t,since)
+        if t.floor() > m.after { m.after = t.floor()-1 }
+    }
+    while m.after < h.seq {
+        let e = t.event(m.after+1) ?? { m.limited = true; return }
+        m.observe(e)
+        m.after += 1
+    }
+    m.tick(h.ns)
+    let change = plus(h.value-m.dropped,h.limit-m.omitted)
+    if change != 0 { m.add_sample(10,0,0,change) }
+    m.dropped = h.value
+    m.omitted = h.limit
+}
+
+// A settings change starts a new evaluation for that rule. Reconsider
+// retained measurements without changing another rule or viewer.
+pub fn Monitor.configure(mut m: Monitor, t: pulse.Trace, id: u64, threshold: u64, window_ms: u64) -> Result<(),InvalidRule> {
+    let settings = m.settings
+    settings.change(id,threshold,window_ms)?
+    m.update(t)
+    m.settings = settings
+    let i = m.findings.len()
+    while i > 0 {
+        i -= 1
+        if m.findings[i].rule == id { let _old = try m.findings.remove(i) }
+    }
+    if window_ms != 0 {
+        if m.incomplete(id) { m.recount(id); return .Ok(()) }
+        let j = m.samples.len()
+        while j > 0 {
+            j -= 1
+            let p = m.samples[(m.start+j)%m.samples.len()]
+            if m.ns-p.ns >= window_ms*1000000 { break }
+            if p.rule == id && current(m,id,p.scope) is .None { m.window(id,p.scope) }
+        }
+    } else if id == 8 {
+        for j in 0..m.streaks.len() {
+            let s = m.streaks[j]
+            if s.count != std.u64.MAX { m.evaluate(8,s.page,s.seq,s.count) }
+        }
+    } else {
+        // A quiet queue or feed may still be current after its event
+        // leaves history. Re-evaluate that measurement without replaying it
+        // twice or treating a failed poll as a new successful observation.
+        if id == 6 || id == 9 {
+            for j in 0..t.health().detail {
+                let e = t.state(j) ?? continue
+                if e.seq >= t.floor() { continue }
+                if (id == 6 && e.kind == .Queue) || (id == 9 && e.kind == .Feed) { m.observe(e) }
+            }
+        }
+        for j in t.floor()..=t.health().seq {
+            let e = t.event(j) ?? continue
+            if (id == 1 && e.kind == .Rendered) || (id == 2 && e.kind == .Encoded) ||
+                (id == 3 && e.kind == .Attempt) || (id == 5 && e.kind == .Publication) ||
+                (id == 6 && (e.kind is .Queue | .Detached)) || (id == 9 && e.kind == .Feed) {
+                m.observe(e)
+            }
+        }
+    }
+    .Ok(())
+}

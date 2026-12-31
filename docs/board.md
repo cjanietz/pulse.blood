@@ -1,6 +1,7 @@
 # Task board
 
-Use Blood 0.0.20 and the [prepared HTTP packages](http.md). From a checkout
+Select [Blood 0.0.25](development.md#select-blood-0025) and keep the
+[prepared HTTP packages](http.md) in that private environment. From a checkout
 or public export, these commands prepare the inputs once and start a local board.
 
 ```sh

@@ -1,0 +1,6 @@
+namespace client
+
+pub fn main() {
+    assert pulse.version() == pulse_http.version()
+    assert pulse_inspect.format_version() == 1
+}

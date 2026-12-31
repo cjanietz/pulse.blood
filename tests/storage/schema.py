@@ -1,4 +1,6 @@
 """Use an independent SQLite connection to observe migrations and rollback."""
+import os
+from pathlib import Path
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -15,7 +17,26 @@ def snapshot(db):
 
 
 migrate()
+# A writable sidecar must not alias an unrelated file. Exercise real names
+# in this disposable database and require a successful reopen after cleanup.
+for suffix in ("-wal", "-shm"):
+    sidecar = Path("fixture.db" + suffix)
+    if sidecar.exists():
+        assert sidecar.stat().st_nlink == 1
+        assert sidecar.stat().st_mode & 0o777 == Path("fixture.db").stat().st_mode & 0o777
+        sidecar.rename("saved" + suffix)
+    neighbor = Path("neighbor" + suffix)
+    neighbor.write_bytes(b"")
+    os.link(neighbor, sidecar)
+    migrate(False)
+    assert sidecar.samefile(neighbor) and neighbor.read_bytes() == b""
+    sidecar.unlink()
+    if Path("saved" + suffix).exists():
+        Path("saved" + suffix).rename(sidecar)
+    migrate()
 with closing(sqlite3.connect("fixture.db")) as db, closing(sqlite3.connect("backup.db")) as copy:
+    assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+    assert db.execute("select version from pulse_schema").fetchone() == (2,)
     db.executescript("""
         insert into resources values('1','7','[]');
         insert into receipts values('op','1','digest',500,'1','2',1);

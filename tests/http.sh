@@ -1,11 +1,11 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+. ./tests/environment.sh
 . ./tests/browser_env.sh
 root=$PWD
 work=$(mktemp -d "${TMPDIR:-/tmp}/pulse-http.XXXXXXXX")
-trap 'rm -rf "$work"' EXIT
-trap 'exit 1' HUP INT TERM
+pulse_scratch
 mkdir "$work/pulse" "$work/pulse_http" "$work/client"
 cp ./*.blood "$work/pulse/"
 cp http/*.blood "$work/pulse_http/"
@@ -16,28 +16,22 @@ asset=$(cat tests/http/asset.txt)
 test "$asset" = 'Pulse fixture'
 printf 'namespace client\nconst asset: str = "%s"\n' "$asset" >"$work/client/asset.blood"
 lock=$root/tests/http/package.lock
-cache=$root/.blood/http
+pulse_graph "$lock"
 cd "$work"
 case "${1:-test}" in
-    lock) blood pkg lock; cp package.lock "$lock"; exit ;;
     fetch)
         cp "$lock" .
-        blood pkg fetch
-        cmp "$lock" package.lock
-        mkdir -p "$cache"
-        cp -R .blood/pkgs "$cache/"
+        pulse_fetch
+        pulse_replay "$lock"
         exit ;;
-    test|reference|migration|serve|live|native|browser|build|board-*) ;;
+    lock|replay|test|reference|migration|serve|live|native|browser|build|board-*) ;;
     *) exit 2 ;;
 esac
 cp "$lock" .
-export GIT_ALLOW_PROTOCOL=file
-mkdir .blood
-cp -R "$cache/pkgs" .blood/
-blood pkg lock --offline
-cmp "$lock" package.lock
+pulse_replay "$lock"
+case "${1:-test}" in lock|replay) exit ;; esac
 if [ "${1:-test}" = reference ]; then
-    blood check
+    blood check --frozen
     python3 -B "$root/tools/api_reference.py" pulse_http "$2"
     exit
 fi
@@ -57,7 +51,7 @@ if [ "${1:-test}" != test ]; then
         . "$root/tests/qualification/measure.sh"
         exit
     fi
-    blood build client.main -o "$work/server"
+    blood build --frozen client.main -o "$work/server"
     case "$1" in
         build|board-build) exit ;;
         board-guide-test|board-archive-test) "$PULSE_PY" -B "$root/tests/http/archive.py" & ;;
@@ -95,13 +89,28 @@ refuse() {
     grep -Eq "$pattern" log || { cat log; exit 1; }
     echo "$label rejected"
 }
+cat >client/reject_tests.blood <<'BLOOD'
+namespace client
+test "raw response" { let _ = pulse_http.response(200, "<p>raw</p>") }
+BLOOD
+refuse raw-response 'type_mismatch:.*client/reject_tests.blood' blood test --frozen --exact -k 'client.raw response' --no-color
+cat >client/reject_tests.blood <<'BLOOD'
+namespace client
+test "used response" {
+    let .Ok(page) = pulse.fragment(100) { h => h.p(asset) } else { return }
+    let _ = pulse_http.response(200, move page)
+    let _ = page.read()
+}
+BLOOD
+refuse moved-page 'use_after_move:.*client/reject_tests.blood' blood test --frozen --exact -k 'client.used response' --no-color
+rm client/reject_tests.blood
 for edge in http pulse_http; do
     sed "/name: \"$edge\"/s/\.Clock, //" "$root/tests/http/package.blood.example" >client/package.blood
-    refuse "$edge" "$edge.*(capability .?Clock)" blood test --no-color
+    refuse "$edge" "$edge.*(capability .?Clock)" blood test --frozen --no-color
 done
 cp "$root/tests/http/package.blood.example" client/package.blood
 sed '/name: "http"/s/\.Clock, //' "$root/http/package.blood" >pulse_http/package.blood
-refuse adapter "http.*capability .?Clock" blood test --no-color
+refuse adapter "http.*capability .?Clock" blood test --frozen --no-color
 cp "$root/http/package.blood" pulse_http/package.blood
 for edge in schedule tls tls.io; do
     sed "/\"$edge\"/d" "$root/tests/http/workspace.blood.example" >workspace.blood

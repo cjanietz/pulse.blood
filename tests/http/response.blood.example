@@ -3,8 +3,15 @@ namespace client
 test "http response" {
     assert pulse_http.version() == pulse.version() && pulse.version() == "1.0.0"
     let .Ok(page) = pulse.fragment(100) { h => h.p(asset) } else { assert false; return }
-    let reply = pulse_http.response(200, move page)
+    let reply = pulse_http.response(201, move page)
+    assert reply.status == 201
+    assert reply.content_type == "text/html; charset=utf-8"
     assert reply.body == http.Body.Text("<p>Pulse fixture</p>")
+    let .Ok(checked) = pulse.fragment(100) { h => h.p("A & B < C > D") } else { assert false; return }
+    let escaped = pulse_http.response(422, move checked)
+    assert escaped.status == 422
+    assert escaped.content_type == "text/html; charset=utf-8"
+    assert escaped.body == http.Body.Text("<p>A &amp; B &lt; C &gt; D</p>")
     let pages = pulse.Pages.new(2, 20, 5)
     let scope = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
     let .Ok(page_id) = pages.mount(1, scope, true, 0) { _ => } else { assert false; return }

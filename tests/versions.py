@@ -2,9 +2,13 @@
 from pathlib import Path
 import re
 
+from dependencies import verify_inputs
+
+verify_inputs()
+
 root = Path(__file__).resolve().parents[1]
 for folder, name, version in ((".", "pulse", "1.0.0"), ("http", "pulse_http", "1.0.0"),
-                               ("sqlite", "pulse_sqlite", "0.1.0")):
+                               ("sqlite", "pulse_sqlite", "0.1.0"), ("inspect", "pulse_inspect", "0.1.0")):
     path = root / folder / "package.blood"
     manifest = path.read_text()
     for field, expected in (("name", name), ("version", version)):

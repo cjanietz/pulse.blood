@@ -9,4 +9,5 @@ Start with [installation](installation.md), then follow the
 - [HTTP](http.md), [live delivery](live.md), [browser runtime](browser.md), [task board](board.md), [editing](editing.md)
 - [Storage](persistence.md), [reconciliation](reconciliation.md), [deployment](deployment.md)
 - [Sessions](sessions.md), [security](security.md), [limits](limits.md), [observability](observability.md)
+- [Developer inspector](inspector.md)
 - [Development](development.md), [documentation checks](documentation.md), [performance](performance.md), [qualification](qualification.md)

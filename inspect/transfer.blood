@@ -1,0 +1,110 @@
+namespace pulse_inspect
+
+// The cursor advances only into an owned output buffer. A short write
+// leaves the unconsumed suffix there until the next nonblocking turn.
+pub struct Publisher {
+    priv cut: pulse.Checkpoint
+    priv run: u64 = 0
+    priv after: u64 = 0
+    priv row: u64 = 0
+    priv sending: bool = false
+    priv loss: u64 = 0
+    priv overrun: u64 = 0
+}
+
+pub fn Publisher.new() -> Publisher { Publisher { cut: pulse.Checkpoint.new() } }
+
+pub fn Publisher.next(mut p: Publisher, t: pulse.Trace) -> Option<Packet> {
+    let h = t.health()
+    if h.run == 0 { return .None }
+    if p.run != h.run {
+        p.loss = 0
+        p.overrun = 0
+    } else if !t.contiguous(p.run, p.after) || h.value != p.loss {
+        // A replacement cut skips the whole unexported suffix through S,
+        // including records still in the ring. Exclude source-side drops.
+        let missed = h.seq - p.after
+        let dropped = h.value - p.loss
+        if missed > dropped { p.overrun += std.num.min<u64>(std.u64.MAX - p.overrun, missed - dropped) }
+    }
+    if !t.contiguous(p.run, p.after) || h.value != p.loss {
+        p.cut.cut(t, p.overrun)
+        p.run = h.run
+        p.after = h.seq
+        p.row = 0
+        p.loss = h.value
+        p.sending = true
+        return .Some(Packet { envelope: .Begin, fact: p.cut.header() })
+    }
+    if p.sending {
+        if p.cut.row(p.row) is .Some(row) {
+            p.row += 1
+            return .Some(Packet { envelope: .State, fact: row })
+        }
+        p.sending = false
+        return .Some(Packet { envelope: .End, fact: p.cut.header() })
+    }
+    if p.after == h.seq { return .None }
+    let fact = t.event(p.after+1) ?? return .None
+    p.after += 1
+    .Some(Packet { envelope: .Event, fact })
+}
+
+pub fn Publisher.heartbeat(p: Publisher, t: pulse.Trace) -> Packet {
+    let h = t.health()
+    h.value += std.num.min<u64>(std.u64.MAX - h.value, p.overrun)
+    Packet { envelope: .Heartbeat, fact: h }
+}
+
+@derive(Copy, Eq)
+pub enum Received { Pending, Initial, Updated, Gap, Restart, Idle }
+
+pub struct Receiver {
+    current: pulse.Trace
+    priv staging: pulse.Checkpoint
+    priv pending: bool = false
+    priv ready: bool = false
+}
+
+pub fn Receiver.new() -> Option<Receiver> {
+    let current = pulse.Trace.open(1) ?? return .None
+    .Some(Receiver { current: move current, staging: pulse.Checkpoint.new() })
+}
+
+pub fn Receiver.ready(r: Receiver) -> bool { r.ready }
+pub fn Receiver.pending(r: Receiver) -> bool { r.pending }
+
+pub fn Receiver.read(mut r: Receiver, bytes: [u8]) -> Result<Received, InvalidPacket> {
+    let packet = unpack(bytes)?
+    let e = packet.fact
+    match packet.envelope {
+        .Begin => {
+            if r.ready && e.run == r.current.identity() {
+                let old = r.current.health()
+                if e.seq < old.seq || e.ns < old.ns || e.value < old.value || e.limit < old.limit { return .Err(.Order) }
+            }
+            if !r.staging.begin(e) { return .Err(.Fields) }
+            r.pending = true
+            .Ok(.Pending)
+        }
+        .State => {
+            if !r.pending || !r.staging.accept(e) { return .Err(.Order) }
+            .Ok(.Pending)
+        }
+        .End => {
+            let result: Received = if !r.ready { .Initial } else if r.current.identity() != e.run { .Restart } else { .Gap }
+            if !r.pending || !r.current.restore(mut r.staging, e) { return .Err(.Order) }
+            r.pending = false
+            r.ready = true
+            .Ok(result)
+        }
+        .Event => {
+            if r.pending || !r.ready || !r.current.replay(e) { return .Err(.Order) }
+            .Ok(.Updated)
+        }
+        .Heartbeat => {
+            if r.pending || !r.ready || !r.current.heartbeat(e) { return .Err(.Order) }
+            .Ok(.Idle)
+        }
+    }
+}

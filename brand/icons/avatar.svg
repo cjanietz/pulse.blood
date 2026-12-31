@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" role="img" aria-label="Pulse">
+  <title>Pulse</title>
+<rect x="0" y="0" width="144" height="144" fill="#DC1F3A"/><g transform="translate(36 17) scale(1)">  <g fill="#0A0A0A" fill-rule="evenodd">
+    <path data-part="crest" d="M30.80385 3A6 6 0 0 1 41.19615 3L67.17691 48A36 36 0 0 1 70.85685 57H50.625L46.125 75H37.125L46.125 39H19.125L14.625 57H1.14315A36 36 0 0 1 4.82309 48Z"/>
+    <path data-part="base" d="M0 66H21.375L25.875 48H34.875L25.875 84H52.875L57.375 66H72A36 36 0 0 1 0 66Z"/>
+  </g></g>
+</svg>

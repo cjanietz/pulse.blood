@@ -126,14 +126,31 @@
       ],
       "outcome": "native live native",
       "cleanup": "discard temporary workspace and close owned processes"
+    },
+    {
+      "id": "inspector",
+      "inputs": [
+        "tools/inspect.sh",
+        "inspect/package.blood",
+        "examples/inspect/viewer.blood.example",
+        "tests/inspect/dashboard.py",
+        "tests/inspect/acceptance.py"
+      ],
+      "checks": [
+        "inspector",
+        "inspect-chromium",
+        "inspect-firefox"
+      ],
+      "outcome": "explain the peer refresh and preserve its editor in both browsers",
+      "cleanup": "stop the private pair and remove the temporary workspace"
     }
   ],
   "blocks": {
     "README.md#0": {
       "language": "sh",
-      "sha256": "01eb2a3e150915d76993ee628c6ce4f3f13f545ab59c83e2dfc9c760833fa0e0",
+      "sha256": "b917579f5eb511947f05cf0b21dec08535ff0ab0e63d87502b47cb3e162af484",
       "checks": [
-        "core"
+        "preparation"
       ]
     },
     "README.md#1": {
@@ -141,7 +158,30 @@
       "sha256": "0d71f246943a002a9ef1d70a547a7b6c83ca36485cf58d739ddc1eeb64f07ff5",
       "checks": [
         "http",
-        "chromium"
+        "chromium",
+        "firefox"
+      ]
+    },
+    "README.md#2": {
+      "language": "sh",
+      "sha256": "98780902159dfeb2ab03c4841bc32c48714168407f3bebd325d46d7fa0b276cd",
+      "checks": [
+        "core"
+      ]
+    },
+    "README.md#3": {
+      "language": "blood",
+      "sha256": "b9ac2cd0ad74b93cce91a76c25cc5d91cdc2f269a7df56511706fec7ffdb76b3",
+      "checks": [
+        "core"
+      ],
+      "source": "examples/tasks-view.blood.example"
+    },
+    "README.md#4": {
+      "language": "sh",
+      "sha256": "01eb2a3e150915d76993ee628c6ce4f3f13f545ab59c83e2dfc9c760833fa0e0",
+      "checks": [
+        "core"
       ]
     },
     "docs/qualification.md#0": {
@@ -362,14 +402,21 @@
     },
     "docs/development.md#2": {
       "language": "sh",
+      "sha256": "e8f2fbaba98b57c42778b6b0df05e6ab262bb8c1a0f081c8a126940b29325cc1",
+      "checks": [
+        "preparation"
+      ]
+    },
+    "docs/development.md#3": {
+      "language": "sh",
       "sha256": "b01b80717bbb9b282012cfe7657c4580c8b94ab25e090ce9dca0a1d07b0ec572",
       "checks": [
         "core"
       ]
     },
-    "docs/development.md#3": {
+    "docs/development.md#4": {
       "language": "sh",
-      "sha256": "96757a7a4c9694557bface346e694a66960f2d63b5290e0b4fb5119dbf010a3f",
+      "sha256": "f5df2d9cf457a7d2e693f2520d0a02e99c1eda2bf273432e62704998913c65a2",
       "checks": [
         "asan",
         "ubsan"
@@ -377,9 +424,47 @@
     },
     "docs/installation.md#0": {
       "language": "sh",
-      "sha256": "f2599ea84dd3c8a733ea978963580c5c4fe1409faf742b892b14f54f21ea9d54",
+      "sha256": "8ef5504e838cd3f659ca90a5276a1bd71b0fe887756e903c8b854406a187dfcf",
       "checks": [
         "install"
+      ]
+    },
+    "docs/inspector.md#0": {
+      "language": "sh",
+      "sha256": "902ede0c6d9a53e84cd083c0909bda3ec588656f03c68556e7cab2ec96a1bc1d",
+      "checks": [
+        "preparation"
+      ]
+    },
+    "docs/inspector.md#1": {
+      "language": "sh",
+      "sha256": "04ab045784053d11f7d215f54de816b28be028f581486b66009116bb232a8142",
+      "checks": [
+        "inspector"
+      ]
+    },
+    "docs/inspector.md#2": {
+      "language": "sh",
+      "sha256": "473e443e059614fed349eef726ea13b2285a274a56db054f67446d34b73dec12",
+      "checks": [
+        "inspector"
+      ]
+    },
+    "docs/inspector.md#4": {
+      "language": "sh",
+      "sha256": "6cfcf15dae4597707d3cab944776bb104d9d2ad8bbb1aa7e835e29e88a9a6a53",
+      "checks": [
+        "inspect-chromium",
+        "inspect-firefox"
+      ]
+    },
+    "docs/inspector.md#5": {
+      "language": "sh",
+      "sha256": "69a079c3541655fa6873b4bb9080c04f1639589095d9e014a881eb4a11aa6044",
+      "checks": [
+        "inspector",
+        "inspect-chromium",
+        "inspect-firefox"
       ]
     }
   },
@@ -410,10 +495,23 @@
       "python3 -B tests/qualification/browser_cleanup.py",
       "python3 -B tests/qualification/accessibility.py controls"
     ],
+    "inspector": [
+      "sh tests/inspect.sh test",
+      "sh tests/inspect.sh rehearse",
+      "sh tests/inspect.sh profile-controls"
+    ],
+    "inspect-chromium": [
+      "sh tests/inspect.sh browser",
+      "sh tests/inspect.sh acceptance"
+    ],
     "chromium": [
       "sh tests/browser.sh test",
       "sh tests/board.sh test",
       "sh tests/http.sh board-guide-test"
+    ],
+    "inspect-firefox": [
+      "sh tests/inspect.sh browser",
+      "sh tests/inspect.sh acceptance"
     ],
     "firefox": [
       "sh tests/browser.sh test",
@@ -430,10 +528,10 @@
       "python3 -B tests/storage/suite.py production"
     ],
     "asan": [
-      "blood test --asan"
+      "blood test --frozen --asan"
     ],
     "ubsan": [
-      "blood test --ubsan"
+      "blood test --frozen --ubsan"
     ],
     "load": [
       "sh tests/load.sh"

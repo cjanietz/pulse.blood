@@ -11,6 +11,20 @@ import distribution as d
 
 
 class Distribution(unittest.TestCase):
+    def test_inspection_inventory(self):
+        names = (d.ROOT/"tests/distribution.txt").read_text().splitlines()
+        self.assertEqual(names, sorted(set(names)))
+        for name in ("inspect/package.blood", "tools/inspect.sh", "tests/inspect.sh",
+                     "examples/inspect/inspector.js", "docs/inspector.md"):
+            self.assertIn(name, names)
+            self.assertTrue((d.ROOT/name).is_file())
+        for name in ("build/inspector/paired.json", "pulse.db-wal", "viewer.log", ".tools/browser"):
+            self.assertRegex(name, d.PRIVATE)
+        for changed in (names[1:], names+["build/inspector/paired.json"]):
+            with patch.object(d, "git", return_value=("\0".join(changed)+"\0").encode()):
+                with self.assertRaisesRegex(ValueError, "inventory drift"):
+                    d.inventory()
+
     def test_history(self):
         with tempfile.TemporaryDirectory() as work, patch.object(d, "ROOT", Path(work).resolve()):
             def git(*args):

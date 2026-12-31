@@ -1,0 +1,257 @@
+namespace client
+
+fn entry(m: pulse_inspect.Monitor, id: u64) -> pulse_inspect.Finding {
+    let i = m.len()
+    while i > 0 {
+        i -= 1
+        let f = m.at(i) ?? continue
+        if f.rule == id { return f }
+    }
+    assert false
+    pulse_inspect.Finding { id: 0, rule: id, scope: 0, status: .Incomplete, opened: 0, updated: 0,
+        first: 0, evidence: 0, value: 0, budget: 0, threshold: 0, window_ms: 0, current: 0 }
+}
+
+fn occurrences(m: pulse_inspect.Monitor, id: u64) -> u64 {
+    let n = 0u64
+    for i in 0..m.len() {
+        let f = m.at(i) ?? continue
+        if f.rule == id { n += 1 }
+    }
+    n
+}
+
+fn send(mut t: pulse.Trace, mut m: pulse_inspect.Monitor, e: pulse.Observation) {
+    t.record(e)
+    m.update(t)
+    m.update(t)
+}
+
+test "viewer rules" {
+    let t = pulse.Trace.open(7) ?? { assert false; return }
+    let a = pulse_inspect.Monitor.new()
+    assert a.reserved() <= 196608
+    assert a.config().threshold(1) == 16000000 && a.config().window(4) == 1000
+    send(mut t,mut a,.{ kind: .Queue, page: 1, connection: 2, value: 79, limit: 100 })
+    let b = a.viewer()
+    assert b.configure(t,6,79,0) is .Ok(_)
+    assert b.configure(t,0,1,0) is .Err(.UnknownRule)
+    assert b.configure(t,11,1,0) is .Err(.UnknownRule)
+    assert b.configure(t,6,0,0) is .Err(.Threshold)
+    assert b.configure(t,6,101,0) is .Err(.Percentage)
+    assert b.configure(t,6,12,1) is .Err(.Window)
+    assert b.configure(t,4,12,0) is .Err(.Window)
+    assert b.configure(t,4,12,600001) is .Err(.Window)
+    assert a.len() == 0 && b.len() == 1 && a.config().threshold(6) == 80
+    assert b.config().threshold(6) == 79 && b.config().window(4) == 1000
+    let first = entry(b,6)
+    assert first.value == 79 && first.status == .Active
+    t.begin_turn(4000000)
+    send(mut t,mut b,.{ kind: .Queue, page: 1, connection: 2, value: 80, limit: 100 })
+    assert b.len() == 1 && entry(b,6).id == first.id && entry(b,6).value == 80
+    assert entry(b,6).updated == 4000000 && entry(b,6).first == 1 && entry(b,6).evidence == 2
+    send(mut t,mut b,.{ kind: .Queue, page: 1, connection: 2, value: 78, limit: 100 })
+    assert entry(b,6).status == .Resolved && entry(b,6).current == 78
+    send(mut t,mut b,.{ kind: .Queue, page: 1, connection: 2, value: 79, limit: 100 })
+    assert b.len() == 2 && entry(b,6).id != first.id
+    let next = pulse.Trace.open(8) ?? { assert false; return }
+    b.update(next)
+    assert b.len() == 0 && b.config().threshold(6) == 80
+}
+
+test "render diagnostic thresholds" {
+    let t = pulse.Trace.open(7) ?? { assert false; return }
+    let m = pulse_inspect.Monitor.new()
+    for i in 0..3 {
+        send(mut t,mut m,.{ kind: .Rendered, page: 2, root: 3, refresh: 10+i, code: 1, value: 15999999+i })
+        send(mut t,mut m,.{ kind: .Rendered, page: 2, root: 4, refresh: 20+i, code: 0, value: 99999999 })
+        send(mut t,mut m,.{ kind: .Batch, page: 2, code: 1, value: 50000000 })
+        send(mut t,mut m,.{ kind: .Encoded, page: 2, root: 3, refresh: 10+i, code: 1, value: 32767+i })
+        send(mut t,mut m,.{ kind: .Publication, topic: 12, publication: 20+i, value: 63+i })
+        assert occurrences(m,1) == i && occurrences(m,2) == i && occurrences(m,5) == i
+    }
+    assert entry(m,1).status == .Historical && entry(m,2).value == 32769 && entry(m,5).scope == 22
+    send(mut t,mut m,.{ kind: .Attempt, page: 2, root: 3, refresh: 21 })
+    send(mut t,mut m,.{ kind: .Attempt, page: 2, root: 3, refresh: 21, value: 1 })
+    send(mut t,mut m,.{ kind: .Installed, page: 2, root: 3, refresh: 21, code: 1, value: 1 })
+    assert occurrences(m,3) == 0
+    for i in 0..4 {
+        send(mut t,mut m,.{ kind: .Attempt, page: 2, root: 3, refresh: 22, value: i })
+        assert occurrences(m,3) == (if i >= 2 { 1u64 } else { 0u64 })
+    }
+    assert entry(m,3).value == 3 && entry(m,3).scope == 22
+    for i in 0..10 {
+        send(mut t,mut m,.{ kind: .Installed, page: 2, root: 3, refresh: 30+i, code: 1, value: 2+i })
+        send(mut t,mut m,.{ kind: .Installed, page: 2, root: 4, refresh: 50+i, code: 0, value: 2+i })
+        assert occurrences(m,4) == (if i >= 8 { 1u64 } else { 0u64 })
+    }
+    assert entry(m,4).value == 11 && entry(m,4).scope == 3
+    t.begin_turn(999999999)
+    m.update(t)
+    assert entry(m,4).status == .Active
+    t.begin_turn(1000000000)
+    m.update(t)
+    assert entry(m,4).status == .Resolved && entry(m,4).current == 0
+}
+
+test "transport diagnostic thresholds" {
+    let t = pulse.Trace.open(7) ?? { assert false; return }
+    let m = pulse_inspect.Monitor.new()
+    for i in 0..3 {
+        send(mut t,mut m,.{ kind: .Queue, page: 2, connection: 1, value: 80+i, limit: 101 })
+        send(mut t,mut m,.{ kind: .Queue, page: 3, connection: 2, value: 0, limit: 100 })
+        send(mut t,mut m,.{ kind: .Feed, code: 1, value: 63+i, limit: 1 })
+        assert occurrences(m,6) == (if i > 0 { 1u64 } else { 0u64 })
+        assert occurrences(m,9) == (if i > 0 { 1u64 } else { 0u64 })
+    }
+    assert entry(m,6).scope == 1 && entry(m,6).value == 82 && entry(m,6).budget == 101
+    send(mut t,mut m,.{ kind: .Queue, page: 2, connection: 1, value: 0, limit: 0 })
+    assert entry(m,6).status == .Incomplete
+    send(mut t,mut m,.{ kind: .Queue, page: 2, connection: 1, value: 79, limit: 100 })
+    assert entry(m,6).status == .Resolved
+    send(mut t,mut m,.{ kind: .Feed, code: 2, value: 0 })
+    assert entry(m,9).status == .Stale && entry(m,9).value == 65
+    send(mut t,mut m,.{ kind: .Feed, code: 3, value: 0, limit: 1 })
+    assert entry(m,9).status == .Resolved
+    send(mut t,mut m,.{ kind: .Attached, page: 2, connection: 3 })
+    send(mut t,mut m,.{ kind: .Attached, page: 3, connection: 4, code: 1 })
+    for i in 0..4 {
+        send(mut t,mut m,.{ kind: .Attached, page: 2, connection: 5+i, code: 1 })
+        assert occurrences(m,7) == (if i >= 2 { 1u64 } else { 0u64 })
+    }
+    assert entry(m,7).scope == 2 && entry(m,7).value == 4
+    send(mut t,mut m,.{ kind: .Sync, page: 2, connection: 1, code: 2 })
+    send(mut t,mut m,.{ kind: .Sync, page: 2, connection: 2, code: 1 })
+    for i in 0..3 {
+        send(mut t,mut m,.{ kind: .Sync, page: 2, connection: 3+i, code: 2 })
+        assert occurrences(m,8) == (if i > 0 { 1u64 } else { 0u64 })
+    }
+    assert entry(m,8).value == 3
+    send(mut t,mut m,.{ kind: .Sync, page: 2, connection: 8, code: 1 })
+    assert entry(m,8).status == .Resolved
+    t.begin_turn(30000000000)
+    m.update(t)
+    assert entry(m,7).status == .Resolved
+    // The latest measurement can be older than the timeline floor.
+    let short = pulse.Trace.open(11,.{ history: 1 }) ?? { assert false; return }
+    send(mut short,mut m,.{ kind: .Queue, page: 1, connection: 2, value: 70, limit: 100 })
+    send(mut short,mut m,.{ kind: .Feed, code: 1, value: 3, limit: 1 })
+    send(mut short,mut m,.{ kind: .Attached, page: 1, connection: 2, code: 1 })
+    assert m.configure(short,6,70,0) is .Ok(_) && entry(m,6).evidence == 1
+    assert m.configure(short,9,3,0) is .Ok(_) && entry(m,9).evidence == 2
+    assert m.configure(short,7,1,1000) is .Ok(_) && entry(m,7).status == .Active
+    send(mut short,mut m,.{ kind: .Retired, page: 1 })
+    assert entry(m,7).status == .Ended
+    assert m.configure(short,7,1,1000) is .Ok(_) && occurrences(m,7) == 0
+}
+
+test "loss diagnostic thresholds" {
+    let t = pulse.Trace.open(7,.{ history: 3,per_turn: 1 }) ?? { assert false; return }
+    let m = pulse_inspect.Monitor.new()
+    for i in 0..6 {
+        t.begin_turn(i)
+        send(mut t,mut m,.{ kind: .Page, page: i+1 })
+    }
+    assert t.floor() == 4 && m.len() == 0
+    t.omit(1)
+    m.update(t)
+    assert entry(m,10).value == 1 && entry(m,10).status == .Active
+    t.record(.{ kind: .Retired, page: 1 })
+    m.update(t)
+    assert entry(m,10).value == 2 && occurrences(m,10) == 1
+    assert m.incomplete(4) && m.incomplete(7) && m.incomplete(8)
+    t.begin_turn(10000000005)
+    m.update(t)
+    assert !m.incomplete(4) && entry(m,10).status == .Resolved
+    t.begin_turn(30000000005)
+    m.update(t)
+    assert !m.incomplete(7)
+    send(mut t,mut m,.{ kind: .Sync, page: 2, connection: 108, code: 2 })
+    t.begin_turn(30000000006)
+    send(mut t,mut m,.{ kind: .Sync, page: 2, connection: 109, code: 2 })
+    assert occurrences(m,8) == 0
+}
+
+fn rule_view(mut b: pulse.Batch<u64>, move _ctx: pulse_http.Context) {
+    b.region(1,2000) { v =>
+        v.watch(11)
+        v.watch(11)
+        v.render { html => html.p("escape\n\n&") }
+    }
+}
+
+test "diagnostic evidence" {
+    let h = pulse_http.Hub.new(pulse.Pages.new(1,500,50))
+    assert h.index.observe(43)
+    let who = pulse.Scope { session: 11, principal: 21, tenant: 31, route: 41, build: 1 }
+    let i = h.open(who,0,"/private","secret",[1]) ?? 99
+    assert h.join(i,.{ slot: 1, gen: 1 },1)
+    let calls = 0u64
+    let frames = h.frames(i,2,{ _ => true },{ _ =>
+        calls += 1
+        if calls == 1 { 1u64 } else { 2u64 }
+    },rule_view) ?? []
+    assert calls == 4 && frames.len() == 2
+    let encoded = frames[0].data.len
+    let m = pulse_inspect.Monitor.new()
+    assert m.configure(h.index.trace,2,encoded,0) is .Ok(_)
+    assert m.configure(h.index.trace,4,3,1000) is .Ok(_)
+    assert m.configure(h.index.trace,5,2,0) is .Ok(_)
+    assert m.len() == 1 && entry(m,2).value == encoded
+    let .Some(html) = h.slots[i].screen.snapshot(h.pages,who,2,1) else { assert false; return }
+    assert html.html.read().len < encoded
+    for _i in 0..3 { h.index.publish(.{ tenant: 31, topic: 11, version: 3 }) }
+    assert h.dispatch(5) == 1
+    assert (h.frames(i,3,{ _ => true },{ _ => 1 },rule_view) ?? []).len() == 1
+    m.update(h.index.trace)
+    assert occurrences(m,1) == 0 && occurrences(m,3) == 0 && occurrences(m,4) == 0 && occurrences(m,5) == 0
+    assert m.configure(h.index.trace,5,1,0) is .Ok(_)
+    assert occurrences(m,5) == 3 && entry(m,5).value == 1
+    assert m.configure(h.index.trace,4,2,1000) is .Ok(_)
+    assert occurrences(m,4) == 1 && entry(m,4).value == 2
+    h.private_refresh(i,1)
+    calls = 0
+    assert (h.frames(i,4,{ _ => true },{ _ =>
+        calls += 1
+        std.num.min<u64>(4,calls)
+    },rule_view) ?? []).len() == 1
+    m.update(h.index.trace)
+    assert calls == 6 && occurrences(m,3) == 1 && entry(m,3).value == 2
+}
+
+test "diagnostic gaps" {
+    let t = pulse.Trace.open(7,.{ per_turn: 1 }) ?? { assert false; return }
+    let m = pulse_inspect.Monitor.new()
+    assert m.configure(t,4,1,1000) is .Ok(_)
+    send(mut t,mut m,.{ kind: .Installed, page: 1, root: 2, refresh: 3, code: 1 })
+    t.begin_turn(999000000)
+    t.record(.{ kind: .Page, page: 2 })
+    t.record(.{ kind: .Page, page: 3 })
+    m.update(t)
+    assert entry(m,4).status == .Incomplete
+    t.begin_turn(1000000000)
+    m.update(t)
+    assert entry(m,4).status == .Incomplete && m.incomplete(4)
+    t.begin_turn(1999000000)
+    m.update(t)
+    assert entry(m,4).status == .Resolved && !m.incomplete(4)
+    // A longer window reaches back across the same unknown prefix.
+    assert m.configure(t,4,1,3000) is .Ok(_)
+    assert m.incomplete(4) && occurrences(m,4) == 0
+    t.begin_turn(3000000000)
+    send(mut t,mut m,.{ kind: .Installed, page: 1, root: 2, refresh: 4, code: 1 })
+    assert m.incomplete(4) && occurrences(m,4) == 0
+    t.begin_turn(3999000000)
+    m.update(t)
+    assert !m.incomplete(4) && entry(m,4).status == .Active && entry(m,4).value == 1
+    send(mut t,mut m,.{ kind: .Retired, page: 1 })
+    assert entry(m,4).status == .Ended
+    assert m.configure(t,4,1,3000) is .Ok(_) && occurrences(m,4) == 0
+    let pressure = pulse.Trace.open(8) ?? { assert false; return }
+    for i in 0..130 { pressure.record(.{ kind: .Queue, page: 1, connection: i+1, value: 100, limit: 100 }) }
+    m.update(pressure)
+    assert m.limited() && m.len() == 127
+    pressure.omit(1)
+    m.update(pressure)
+    assert m.len() == 128 && entry(m,10).value == 1
+}

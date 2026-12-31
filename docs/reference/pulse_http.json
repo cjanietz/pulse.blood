@@ -269,20 +269,55 @@
     "struct",
     "pub struct Hub<T: Copy + Eq>"
   ],
+  "pulse_http.Hub.batch_cost": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.batch_cost<T: Copy + Eq>(mut h: Hub<T>, i: u64, code: u64, ns: u64)"
+  ],
+  "pulse_http.Hub.begin_action": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.begin_action<T: Copy + Eq>(mut h: Hub<T>, live: bool)"
+  ],
+  "pulse_http.Hub.bind_action": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.bind_action<T: Copy + Eq>(mut h: Hub<T>, i: u64, label: u64)"
+  ],
   "pulse_http.Hub.closed": [
     "Streams",
     "fn",
     "pub fn Hub.closed<T: Copy + Eq>(mut h: Hub<T>, id: http.ConnId, now: u64)"
+  ],
+  "pulse_http.Hub.closed_with": [
+    "Streams",
+    "fn",
+    "pub fn Hub.closed_with<T: Copy + Eq>(mut h: Hub<T>, id: http.ConnId, now: u64, reason: http.StreamCloseReason)"
   ],
   "pulse_http.Hub.command": [
     "Streams",
     "fn",
     "pub fn Hub.command<T: Copy + Eq>(h: Hub<T>, policy: Policy, key: [u8], who: pulse.Scope, now: u64, req: http.WireRequest, rx: [u8]) -> Result<Command,u16>"
   ],
+  "pulse_http.Hub.command_turn": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.command_turn<T: Copy + Eq>(mut h: Hub<T>, start: u64, end: u64)"
+  ],
   "pulse_http.Hub.complete": [
     "Streams",
     "fn",
     "pub fn Hub.complete<T: Copy + Eq>(mut h: Hub<T>, i: u64, result: pulse.Outcome<T>, request: str, dest: str, routes: [Route], feedback: Option<u64> = .None) -> Option<http.Response>"
+  ],
+  "pulse_http.Hub.complete_labeled": [
+    "Streams",
+    "fn",
+    "pub fn Hub.complete_labeled<T: Copy + Eq>(mut h: Hub<T>, i: u64, result: pulse.Outcome<T>, request: str, dest: str, routes: [Route], feedback: Option<u64>, label: (T) -> u64) -> Option<http.Response>"
+  ],
+  "pulse_http.Hub.decision": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.decision<T: Copy + Eq>(mut h: Hub<T>, status: pulse.Status, elapsed_ns: Option<u64> = .None)"
   ],
   "pulse_http.Hub.delivery": [
     "Streams",
@@ -339,10 +374,20 @@
     "fn",
     "pub fn Hub.flush<T: Copy + Eq>(mut h: Hub<T>, mut reactor: http.Reactor, transport: http.SocketTransport, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, view: (mut pulse.Batch<T>, move Context) -> ()) needs { std.sys.Net, std.sys.Poll }"
   ],
+  "pulse_http.Hub.flush_measured": [
+    "Streams",
+    "fn",
+    "pub fn Hub.flush_measured<T: Copy + Eq>(mut h: Hub<T>, mut reactor: http.Reactor, transport: http.SocketTransport, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, label: (T) -> u64, clock: () -> Option<u64>, view: (mut pulse.Batch<T>, move Context) -> RenderTimes) needs { std.sys.Net, std.sys.Poll }"
+  ],
   "pulse_http.Hub.frames": [
     "Streams",
     "fn",
     "pub fn Hub.frames<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, view: (mut pulse.Batch<T>, move Context) -> ()) -> Option<Vec<Event>>"
+  ],
+  "pulse_http.Hub.handoff": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.handoff<T: Copy + Eq>(mut h: Hub<T>, i: u64, id: http.ConnId, cursor: u64, result: Option<http.SsePush>, queued: Option<u64>)"
   ],
   "pulse_http.Hub.invalidate": [
     "Streams",
@@ -359,6 +404,11 @@
     "fn",
     "pub fn Hub.lookup<T: Copy + Eq>(h: Hub<T>, wire: str, who: pulse.Scope, now: u64) -> Result<u64,u16>"
   ],
+  "pulse_http.Hub.measured_frames": [
+    "Streams",
+    "fn",
+    "pub fn Hub.measured_frames<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, label: (T) -> u64, view: (mut pulse.Batch<T>, move Context) -> RenderTimes) -> Option<Vec<Event>>"
+  ],
   "pulse_http.Hub.new": [
     "Streams",
     "fn",
@@ -374,6 +424,11 @@
     "fn",
     "pub fn Hub.outcome<T: Copy + Eq>(mut h: Hub<T>, i: u64, status: pulse.Status, request: str, dest: str, routes: [Route], feedback: Option<u64> = .None) -> Option<http.Response>"
   ],
+  "pulse_http.Hub.pause_action": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.pause_action<T: Copy + Eq>(mut h: Hub<T>) -> ObservedAction"
+  ],
   "pulse_http.Hub.position": [
     "Streams",
     "fn",
@@ -383,6 +438,11 @@
     "Streams",
     "fn",
     "pub fn Hub.private_refresh<T: Copy + Eq>(mut h: Hub<T>, i: u64, key: u64)"
+  ],
+  "pulse_http.Hub.queue_sample": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.queue_sample<T: Copy + Eq>(mut h: Hub<T>, i: u64, queued: Option<u64>)"
   ],
   "pulse_http.Hub.reap": [
     "Streams",
@@ -394,10 +454,25 @@
     "fn",
     "pub fn Hub.request_id<T: Copy + Eq>(h: Hub<T>, i: u64, req: http.RequestHead, rx: [u8]) -> Result<str,u16>"
   ],
+  "pulse_http.Hub.response_code": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.response_code<T: Copy + Eq>(mut h: Hub<T>, status: u16)"
+  ],
+  "pulse_http.Hub.resume_action": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.resume_action<T: Copy + Eq>(mut h: Hub<T>, a: ObservedAction)"
+  ],
   "pulse_http.Hub.resync": [
     "Streams",
     "fn",
     "pub fn Hub.resync<T: Copy + Eq>(mut h: Hub<T>)"
+  ],
+  "pulse_http.Hub.stop_observing": [
+    "HTTP observations",
+    "fn",
+    "pub fn Hub.stop_observing<T: Copy + Eq>(mut h: Hub<T>)"
   ],
   "pulse_http.Json_for_Frame": [
     "Streams",
@@ -559,6 +634,11 @@
     "fn",
     "pub fn Metrics.record(mut m: Metrics, kind: Signal, ms: u64 = 0)"
   ],
+  "pulse_http.ObservedAction": [
+    "HTTP observations",
+    "struct",
+    "pub struct ObservedAction"
+  ],
   "pulse_http.Page": [
     "Streams",
     "struct",
@@ -638,6 +718,41 @@
     "HTTP",
     "fn",
     "pub fn Policy.valid(p: Policy) -> bool"
+  ],
+  "pulse_http.RegionDuration": [
+    "HTTP observations",
+    "struct",
+    "pub struct RegionDuration"
+  ],
+  "pulse_http.RegionDuration.field.key": [
+    "HTTP observations",
+    "field",
+    "key: u64"
+  ],
+  "pulse_http.RegionDuration.field.ns": [
+    "HTTP observations",
+    "field",
+    "ns: u64"
+  ],
+  "pulse_http.RenderTimes": [
+    "HTTP observations",
+    "struct",
+    "pub struct RenderTimes"
+  ],
+  "pulse_http.RenderTimes.field.bodies": [
+    "HTTP observations",
+    "field",
+    "bodies: Vec<RegionDuration> = []"
+  ],
+  "pulse_http.RenderTimes.field.end_ns": [
+    "HTTP observations",
+    "field",
+    "end_ns: Option<u64> = .None"
+  ],
+  "pulse_http.RenderTimes.field.view_ns": [
+    "HTTP observations",
+    "field",
+    "view_ns: Option<u64> = .None"
   ],
   "pulse_http.Replies": [
     "Operations",

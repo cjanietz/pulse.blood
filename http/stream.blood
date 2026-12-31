@@ -22,16 +22,37 @@ pub fn Hub.join<T: Copy + Eq>(mut h: Hub<T>, i: u64, id: http.ConnId, now: u64) 
     let token = h.pages.attach(h.slots[i].mount, h.slots[i].scope, now) ?? return false
     if h.slots[i].stream is .Some(old) { h.retired.push(old.socket) }
     h.index.retire(h.slots[i].mount)
+    if h.index.trace.active() {
+        h.abandon(h.slots[i].mount)
+        h.index.trace_close(h.slots[i].mount,7)
+        h.index.trace_join(h.slots[i].mount)
+    }
     h.slots[i].stream = .Some(Attachment { socket: id, token })
     true
 }
 
 pub fn Hub.closed<T: Copy + Eq>(mut h: Hub<T>, id: http.ConnId, now: u64) {
+    h.closed_with(id, now, .Closed)
+}
+
+pub fn Hub.closed_with<T: Copy + Eq>(mut h: Hub<T>, id: http.ConnId, now: u64, reason: http.StreamCloseReason) {
     for i in 0..h.slots.len() {
         let .Some(link) = h.slots[i].stream else { continue }
         if link.socket != id { continue }
         let _ok = h.pages.detach(link.token, now)
         h.index.retire(h.slots[i].mount)
+        if h.index.trace.active() {
+            h.abandon(h.slots[i].mount)
+            let code: u64 = match reason {
+                .PeerClosed => 1
+                .Overflow => 2
+                .WriteTimeout => 3
+                .IoError => 4
+                .Closed => 5
+                .Shutdown => 6
+            }
+            h.index.trace_close(h.slots[i].mount,code)
+        }
         h.slots[i].stream = .None
         return
     }
@@ -65,6 +86,7 @@ pub fn Hub.invalidate<T: Copy + Eq>(mut h: Hub<T>, who: pulse.Scope) {
         let other = h.slots[i].scope
         if other.tenant != who.tenant || other.route != who.route { continue }
         if h.slots[i].stream is .Some(current) {
+            if h.index.trace.active() { h.index.reason(h.slots[i].mount, .None, .Route, h.observed.id) }
             let link = current.clone()
             link.dirty = true
             link.selected = []
@@ -95,7 +117,7 @@ fn Hub.respond<T: Copy + Eq>(mut h: Hub<T>, i: u64, status: pulse.Status, reques
         }
         .Committed | .Unchanged => 204
     }
-    let .Some(old) = h.slots[i].stream else { return .Some(failure()) }
+    let .Some(old) = h.slots[i].stream else { h.acknowledge(i,3); return .Some(failure()) }
     let link = old.clone()
     let ack = envelope(h.slots[i])
     ack.request = request.clone()
@@ -107,13 +129,20 @@ fn Hub.respond<T: Copy + Eq>(mut h: Hub<T>, i: u64, status: pulse.Status, reques
         nav.request = request.clone()
         nav.destination = dest.clone()
         enqueue(mut link, nav.encode("navigate"))
+        if !link.overflow { h.prepare_push(i,link.cursor+link.controls.len(),4) }
     } else {
         if status == .Validation || status == .Conflict {
+            if h.index.trace.active() { h.index.reason(h.slots[i].mount, feedback, .Private, h.observed.id) }
             if feedback is .Some(k) { mark(mut link, k) }
             else { link.dirty = true; link.selected = [] }
         } else if !indexed { link.dirty = true; link.selected = [] }
     }
     enqueue(mut link, ack.encode("ack"))
+    if link.overflow { h.acknowledge(i,2) }
+    else {
+        h.acknowledge(i,1)
+        h.prepare_push(i,link.cursor+link.controls.len(),3)
+    }
     h.slots[i].stream = .Some(move link)
     .Some(http.Response.text(code, "").with_header("Pulse-Request-Id", request.clone()))
 }
@@ -122,6 +151,14 @@ fn Hub.respond<T: Copy + Eq>(mut h: Hub<T>, i: u64, status: pulse.Status, reques
 // cannot enter a handler between this read and its ready marker.
 pub fn Hub.frames<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64,
     view: (mut pulse.Batch<T>, move Context) -> ()) -> Option<Vec<Event>> {
+    h.measured_frames(i,now,allowed,version,{ _ => 0 }) { b, move ctx =>
+        view(mut b,move ctx)
+        RenderTimes {}
+    }
+}
+
+pub fn Hub.measured_frames<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, allowed: (pulse.Scope) -> bool,
+    version: (pulse.Scope) -> u64, label: (T) -> u64, view: (mut pulse.Batch<T>, move Context) -> RenderTimes) -> Option<Vec<Event>> {
     let .Some(old) = h.slots[i].stream else { return .None }
     let scope = h.slots[i].scope
     if old.overflow || !allowed(scope) { return .None }
@@ -129,23 +166,35 @@ pub fn Hub.frames<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, allowed: (pulse
     let events = link.controls.clone()
     link.controls = []
     if link.dirty {
-        let _doc = h.refresh(i, now, view, .None, link.selected, version, allowed) ?? return .None
-        let p = h.slots[i]
-        let ready = envelope(p)
-        for key in p.keys {
+        h.select_live(i,link)
+        let _doc = h.refresh(i, now, view, .None, link.selected, version, allowed, true, label) ?? return .None
+        let ready = envelope(h.slots[i])
+        for j in 0..h.slots[i].keys.len() {
+            let key = h.slots[i].keys[j]
             if link.selected.len() > 0 && !contains_key(link.selected, key) { continue }
-            let r = p.screen.snapshot(h.pages, scope, now, key) ?? return .None
-            let f = envelope(p)
+            let r = h.slots[i].screen.snapshot(h.pages, scope, now, key) ?? return .None
+            let f = envelope(h.slots[i])
             f.target = "pulse-${key}"
             f.revision = "${r.revision}"
             f.html = r.html.read().to_owned()
-            events.push(f.encode("snapshot") ?? return .None)
+            match move f.encode_checked("snapshot",49152) {
+                .Ok(event) => {
+                    if h.index.trace.active() { h.render_fact(i,key,.Encoded,1,event.data.len,49152) }
+                    events.push(move event)
+                    h.prepare_push(i,link.cursor+events.len(),1,.Some(key))
+                }
+                .Err(size) => {
+                    if h.index.trace.active() { h.render_fact(i,key,.Encoded,if size == 0 { 3 } else { 2 },size,49152) }
+                    return .None
+                }
+            }
             ready.regions.push(f.target.clone())
         }
         if ready.regions.len() == 0 || !allowed(scope) { return .None }
         if !link.ready {
             ready.attachment = "${link.socket.raw()}"
             events.push(ready.encode("ready") ?? return .None)
+            h.prepare_push(i,link.cursor+events.len(),2)
             link.ready = true
         }
         link.dirty = false
@@ -154,6 +203,16 @@ pub fn Hub.frames<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, allowed: (pulse
     link.cursor += events.len()
     h.slots[i].stream = .Some(move link)
     .Some(move events)
+}
+
+fn Hub.select_live<T: Copy + Eq>(mut h: Hub<T>, i: u64, link: Attachment) {
+    if !h.index.trace.active() { return }
+    let m = h.slots[i].mount
+    if !link.ready { h.index.reason(m, .None, .Synchronize) }
+    for key in h.slots[i].keys {
+        if link.selected.len() > 0 && !contains_key(link.selected, key) { continue }
+        h.index.select_refresh(m, key)
+    }
 }
 
 fn contains_key(keys: Vec<u64>, key: u64) -> bool {
@@ -174,6 +233,12 @@ pub fn Hub.dispatch<T: Copy + Eq>(mut h: Hub<T>, budget: u64) -> u64 {
         let mount = h.index.next_overflow() ?? break
         let i = h.position(mount) ?? continue
         let .Some(current) = h.slots[i].stream else { continue }
+        if h.index.trace.active() {
+            let refs = h.index.references(mount)
+            if refs.connection != 0 {
+                h.index.trace.record(.{ kind: .Overflow, page: refs.page, connection: refs.connection, code: 1 })
+            }
+        }
         let link = current.clone()
         link.overflow = true
         h.slots[i].stream = .Some(move link)
@@ -202,6 +267,15 @@ pub fn Hub.delivery<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, allowed: (pul
 
 pub fn Hub.flush<T: Copy + Eq>(mut h: Hub<T>, mut reactor: http.Reactor, transport: http.SocketTransport, now: u64,
     allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, view: (mut pulse.Batch<T>, move Context) -> ()) needs { std.sys.Net, std.sys.Poll } {
+    h.flush_measured(mut reactor,transport,now,allowed,version,{ _ => 0 },{ => .None }) { b, move ctx =>
+        view(mut b,move ctx)
+        RenderTimes {}
+    }
+}
+
+pub fn Hub.flush_measured<T: Copy + Eq>(mut h: Hub<T>, mut reactor: http.Reactor, transport: http.SocketTransport,
+    now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, label: (T) -> u64,
+    clock: () -> Option<u64>, view: (mut pulse.Batch<T>, move Context) -> RenderTimes) needs { std.sys.Net, std.sys.Poll } {
     h.expire(now)
     let _visits = h.dispatch(128)
     h.reap(mut reactor,transport)
@@ -209,14 +283,28 @@ pub fn Hub.flush<T: Copy + Eq>(mut h: Hub<T>, mut reactor: http.Reactor, transpo
         let .Some(link) = h.slots[i].stream else { continue }
         let id = link.socket
         let cursor = link.cursor
-        if !link.dirty && !link.overflow && link.controls.len() == 0 { continue }
-        let .Some(events) = h.delivery(i, now, allowed, version, view) else {
+        if !link.dirty && !link.overflow && link.controls.len() == 0 {
+            if h.index.trace.active() { h.queue_sample(i,reactor.stream_queued(id)) }
+            continue
+        }
+        let start = clock()
+        let candidate = h.measured_frames(i, now, allowed, version, label, view)
+        if start is .Some(t) && clock() is .Some(end) && end >= t {
+            h.index.trace.timestamp(end)
+            h.batch_cost(i,1,end-t)
+        }
+        let .Some(events) = candidate else {
+            h.closed(id,now)
             let _closed = reactor.close_stream_sockets(transport, id)
             continue
         }
         for event in events {
             cursor += 1
-            if !allowed(h.slots[i].scope) || !accepted(reactor.push_sse_sockets(transport, id, event.kind, "${cursor}", event.data, now)) {
+            let push: Option<http.SsePush> = if allowed(h.slots[i].scope) {
+                Option.Some(reactor.push_sse_sockets(transport,id,event.kind,"${cursor}",event.data,now))
+            } else { .None }
+            if h.index.trace.active() { h.handoff(i,id,cursor,push,reactor.stream_queued(id)) }
+            if !(push is .Some(result) && accepted(result)) {
                 let _closed = reactor.close_stream_sockets(transport, id)
                 h.closed(id, now)
                 break
@@ -229,13 +317,23 @@ pub fn Hub.flush<T: Copy + Eq>(mut h: Hub<T>, mut reactor: http.Reactor, transpo
 pub fn Hub.complete<T: Copy + Eq>(mut h: Hub<T>, i: u64, result: pulse.Outcome<T>, request: str,
     dest: str, routes: [Route], feedback: Option<u64> = .None) -> Option<http.Response> {
     let scope = h.slots[i].scope
-    h.index.committed(scope, result)
+    if h.index.trace.active() { h.index.committed_by(scope, result, h.observed.id, { _ => 0 }) }
+    else { h.index.committed(scope, result) }
+    h.respond(i, result.status, request, dest, routes, feedback, true)
+}
+
+pub fn Hub.complete_labeled<T: Copy + Eq>(mut h: Hub<T>, i: u64, result: pulse.Outcome<T>, request: str,
+    dest: str, routes: [Route], feedback: Option<u64>, label: (T) -> u64) -> Option<http.Response> {
+    let scope = h.slots[i].scope
+    if h.index.trace.active() { h.index.committed_by(scope, result, h.observed.id, label) }
+    else { h.index.committed(scope, result) }
     h.respond(i, result.status, request, dest, routes, feedback, true)
 }
 
 // Refresh one originating region without publishing to peers.
 pub fn Hub.private_refresh<T: Copy + Eq>(mut h: Hub<T>, i: u64, key: u64) {
     let .Some(current) = h.slots[i].stream else { return }
+    if h.index.trace.active() { h.index.reason(h.slots[i].mount, .Some(key), .Private, h.observed.id) }
     let link = current.clone()
     mark(mut link, key)
     h.slots[i].stream = .Some(move link)
@@ -245,6 +343,7 @@ pub fn Hub.private_refresh<T: Copy + Eq>(mut h: Hub<T>, i: u64, key: u64) {
 pub fn Hub.resync<T: Copy + Eq>(mut h: Hub<T>) {
     for i in 0..h.slots.len() {
         let .Some(current) = h.slots[i].stream else { continue }
+        if h.index.trace.active() { h.index.reason(h.slots[i].mount, .None, .Recovery) }
         let link = current.clone()
         link.dirty = true
         link.selected = []

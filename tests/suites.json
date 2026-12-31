@@ -5,8 +5,9 @@
   "routine": {
     "core": ["core", "install", "candidate", "controls"],
     "http": ["http", "migration"],
-    "chromium": ["chromium"],
-    "firefox": ["firefox"],
+    "chromium": ["chromium", "inspect-chromium"],
+    "firefox": ["firefox", "inspect-firefox"],
+    "inspector": ["inspector"],
     "storage": ["storage"],
     "cluster": ["cluster"],
     "production": ["production"],
@@ -16,7 +17,7 @@
   "extended": {
     "asan": ["asan"],
     "ubsan": ["ubsan"],
-    "measurements": ["prerequisites", "load", "observations"]
+    "measurements": ["prerequisites", "load", "observations", "inspect-paired"]
   },
   "dispatch": {"distribution": ["audit", "archives", "export"]},
   "public": {"public-install": ["sha", "main"]}

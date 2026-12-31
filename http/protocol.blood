@@ -36,11 +36,18 @@ pub fn Frame.valid(f: Frame, kind: str) -> bool {
 pub struct Event { kind: str, data: str }
 
 pub fn Frame.encode(f: Frame, kind: str, limit: u64 = 49152) -> Option<Event> {
-    if !f.valid(kind) { return .None }
+    match move f.encode_checked(kind,limit) {
+        .Ok(event) => .Some(move event)
+        .Err(_) => .None
+    }
+}
+
+fn Frame.encode_checked(f: Frame, kind: str, limit: u64) -> Result<Event,u64> {
+    if !f.valid(kind) { return .Err(0) }
     let data = std.json.encode(f)
     // Reserve room for the longest cursor and event separators in the byte budget.
-    if data.len + kind.len + 48 > limit { return .None }
-    .Some(Event { kind: kind.clone(), data: move data })
+    if data.len + kind.len + 48 > limit { return .Err(data.len) }
+    .Ok(Event { kind: kind.clone(), data: move data })
 }
 
 pub fn accepted(result: http.SsePush) -> bool {

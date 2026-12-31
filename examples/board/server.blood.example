@@ -44,6 +44,19 @@ fn redirect(dest: str) -> http.Response {
     http.Response.text(303, "").with_header("Location", dest.clone())
 }
 
+fn action_label(action: Action) -> u64 {
+    if action == .Create { return 1 }
+    if action == .Rename { return 2 }
+    if action == .Complete { return 3 }
+    if action == .Reopen { return 4 }
+    if action == .Delete { return 5 }
+    0
+}
+
+fn topic_label(topic: Topic) -> u64 {
+    match topic { .Board { .. } => 1, .Task { .. } => 2 }
+}
+
 fn route(mut s: Server, id: http.ConnId, mut streaming: bool, req: http.WireRequest, rx: [u8]) -> http.Response {
     let path = http.path(rx, req.head)
     let query = http.query_text(rx, req.head)
@@ -53,6 +66,7 @@ fn route(mut s: Server, id: http.ConnId, mut streaming: bool, req: http.WireRequ
         .Ok(t) => t.clone()
     }
     if target.endpoint is .Action {
+        if s.hub.index.trace.active() { s.hub.begin_action(pulse_http.header(rx, req.head, "Pulse-Live") == .Some("1")) }
         if !(req.head.method is .Post) { return http.Response.wrong_method("POST") }
     } else if !(req.head.method is .Get) { return http.Response.wrong_method("GET") }
     if target.endpoint is .Asset {
@@ -97,6 +111,9 @@ fn route(mut s: Server, id: http.ConnId, mut streaming: bool, req: http.WireRequ
         let requested = if query == "" { path.clone() } else { "${path}?${query}" }
         if requested != canonical { return redirect(canonical) }
         let i = s.hub.open(who, s.now, base, pulse_http.csrf(s.key, who), [1,2,3,4,5,6], query) ?? return http.Response.text(503, "At capacity")
+        if s.hub.index.trace.active() {
+            for k in 1..7 { s.hub.index.label_root(s.hub.slots[i].mount,k,k) }
+        }
         let reply = document(mut s, i, 200)
         if guest {
             let value = s.policy.cookie(http.Cookie.sign(s.key, "${user}")) ?? return pulse_http.failure()
@@ -123,9 +140,11 @@ fn route(mut s: Server, id: http.ConnId, mut streaming: bool, req: http.WireRequ
     let feedback = if input.message == .Create { 4u64 } else if input.message == .Rename { 5u64 } else { 6u64 }
     let m = s.hub.slots[cmd.index].mount
     let editor = pulse.Editor { root: feedback, form: if feedback == 5 { q.edit } else { 1 }, record: if feedback == 5 { q.edit } else { 0 } }
+    if s.hub.index.trace.active() { s.hub.bind_action(cmd.index,action_label(input.message)) }
     let result = s.hub.pages.update_editor(m, who, s.now, editor, request, input.version, mut s.models[slot(who)], input, change)
+    s.hub.decision(result.status)
     if result.status == .Committed { s.hub.private_refresh(cmd.index, feedback) }
-    if s.hub.complete(cmd.index, result, request, base, s.routes, .Some(feedback)) is .Some(reply) { return reply.clone() }
+    if s.hub.complete_labeled(cmd.index, result, request, base, s.routes, .Some(feedback), topic_label) is .Some(reply) { return reply.clone() }
     if result.status == .Committed || result.status == .Unchanged {
         let list = project(s.models[slot(who)], q)
         return redirect(url(base, q, list.page, q.edit))
@@ -140,6 +159,7 @@ impl http.StreamHandler for Server {
     fn handle(mut s: Self, id: http.ConnId, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
         let streaming = false
         let reply = pulse_http.protect(route(mut s, id, mut streaming, req, rx))
+        s.hub.response_code(reply.status)
         if streaming {
             http.begin_event_stream(mut tx, 200, date)
             return .StartSse { config: pulse_http.stream_config() }
@@ -148,7 +168,7 @@ impl http.StreamHandler for Server {
         .Respond
     }
 
-    fn on_stream_close(mut s: Self, id: http.ConnId, reason: http.StreamCloseReason) { s.hub.closed(id, s.now) }
+    fn on_stream_close(mut s: Self, id: http.ConnId, reason: http.StreamCloseReason) { s.hub.closed_with(id, s.now, reason) }
     fn on_upgrade_detach(mut s: Self, move detached: http.DetachedConn) {
         let _ = http.DetachedConn.into_raw(move detached)
     }

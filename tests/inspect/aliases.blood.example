@@ -1,0 +1,36 @@
+namespace client
+
+test "temporary references" {
+    let pages = pulse.Pages.new(1, 100, 5)
+    let secret = 987654321124689u64
+    let who = pulse.Scope { session: secret, principal: secret, tenant: secret, route: secret, build: 1 }
+    let .Ok(page) = pages.mount(secret, who, true, 0) { _ => } else { assert false; return }
+    let index = pulse.registry<u64>()
+    assert index.track(page, [secret]) == 0
+    assert index.observe(7) && !index.observe(7)
+    let a = index.track(page, [secret, 0])
+    let previous = index.connect_trace(page)
+    let current = index.connect_trace(page)
+    assert a != 0 && previous.page == a && current.page == a
+    assert previous.connection != current.connection && current.connection != a
+    index.label_root(page, secret, secret)
+    let refs = index.references(page, .Some(secret))
+    assert refs.label == 0 && refs.connection == current.connection
+    assert refs.root != 0 && refs.root != index.references(page, .Some(0)).root
+    assert pulse_inspect.root_label(refs.label) == "Region"
+    assert pulse_inspect.topic_label(secret) == "Topic" && pulse_inspect.action_label(secret) == "Action"
+    index.label_root(page, secret, 5)
+    assert pulse_inspect.root_label(index.references(page,.Some(secret)).label) == "Editor"
+    assert pulse_inspect.topic_label(1) == "Board" && pulse_inspect.action_label(2) == "Rename"
+    let fact = pulse.Observation { kind: .Installed, run: 7, seq: 1, page: a,
+        connection: refs.connection, root: refs.root, refresh: index.trace.allocate() }
+    let text = pulse_inspect.json_record(fact)
+    assert !text.contains("${secret}") && !text.contains(page.wire())
+    index.forget(page)
+    assert index.references(page).page == 0
+    assert pages.unmount(page)
+    let .Ok(next) = pages.mount(secret, who, true, 1) { _ => } else { assert false; return }
+    assert index.track(next, [secret]) > fact.refresh
+    assert index.references(next, .Some(secret)).root != refs.root
+    assert index.references(next).connection == 0
+}

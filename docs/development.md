@@ -59,14 +59,48 @@ fi
 )
 ```
 
-## Verify offline
+## Select Blood 0.0.25
 
-Use Blood 0.0.20 with the matching standard store (vintage
-`c0ae8ad1`), Clang 16 or newer and POSIX sh on macOS arm64. Keep
-the distribution's `std-store` directory beside the compiler. The
-toolchain check uses `realpath` to follow the Blood installer's symlink
-and checks the SHA-256 of `std-store/sysroot.k2` against the pinned
-macOS arm64 distribution.
+Use macOS arm64, Clang 16 or newer, Git, POSIX sh and Python 3.11.
+From the checkout root start a fresh `sh` subshell for this run. Verify
+the [official release](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
+before extracting. Keep the whole distribution together. The following
+commands run inside that shell.
+
+```sh
+set -eu
+umask 077
+private=$(mktemp -d)
+private=$(cd "$private" && pwd -P)
+export PULSE_TOOLCHAIN="$private/toolchain" PULSE_CACHE="$private/cache"
+mkdir "$PULSE_TOOLCHAIN" "$PULSE_CACHE"
+curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz -o "$private/blood.tar.gz"
+echo "d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566  $private/blood.tar.gz" | shasum -a 256 -c -
+tar -xzf "$private/blood.tar.gz" -C "$PULSE_TOOLCHAIN"
+. ./tests/environment.sh
+sh tests/toolchain.sh
+```
+
+Expect `blood 0.0.25 (store vintage #e480e909)` and one executed probe.
+[Selection checks](../tests/runtime.py) verify the executable and adjacent
+`std-store/sysroot.k2` by SHA-256 before invocation, then compare the full
+store vintage. [The environment](../tests/environment.sh) selects local
+dispatch for shell and Python, disables verdict caching and defaults to
+offline resolution. Explicit fetch commands use separate package stores
+keyed by the three reviewed locks. The executable [Git helper](../tests/git-transport.sh)
+allows only HTTPS for package fetches or only file transport for a local
+installation. Blood strips the ambient Git transport setting, so the helper
+sets it immediately before calling Git. Offline lock replay disables Git.
+Use a new private cache for a new run.
+
+Exit the subshell to restore PATH and all prior settings. Keep the directory
+if needed for offline checks. Discard only that run's private directory
+afterward. No machine defaults or shared caches need changing. To roll back
+a migration, restore its reviewed source, lock, control and guide changes
+together from saved inputs after checking for intervening edits. Retain
+unrelated work, recorded observations and databases.
+
+## Verify offline
 
 Prepare the locked renderer once with `sh tests/prepare.sh`. From the project root run
 
@@ -95,17 +129,24 @@ Each command should execute the full test selection, including renderer tests.
 
 ```sh
 export BLOOD_NO_VERDICT_CACHE=1
-blood test --asan
-blood test --ubsan
+blood test --frozen --asan
+blood test --frozen --ubsan
 ```
 
 The [CI workflow](../.github/workflows/ci.yml) verifies the Blood archive
 checksum before extracting the compiler and standard store on macOS 15
-arm64. Pull requests and pushes to main run the same verification script
-as local development. The weekly schedule runs both sanitizer jobs.
-Manual dispatch selects all suites, including the independent [browser journeys](browser.md). Pull requests, pushes and manual dispatch also run the [HTTP fixture](http.md) independently and `sh tests/install.sh` in the verification job. The latter requires Git and network access to prepare the first disposable installation. The second runs offline. Each reports its own outcome
-even if another fails. Local runs exercise the commands independently of
-the hosted runner.
+arm64 and checks both members before use. A single hosted checks job runs
+the [event matrix](../tests/suites.json) with separate results for Chromium,
+Firefox, the [HTTP fixture](http.md), storage and core. All four events run
+the routine suites. Schedule and manual dispatch add both sanitizers and
+measurements. The dispatcher runs both sanitizers even if one fails. Manual
+dispatch adds distribution checks. Only main pushes and main dispatches in
+the public repository run the two anonymous HTTPS installation probes.
+
+Local `sh tests/install.sh` needs Git and a prepared core cache. The file
+fixture and its locked replay run without external network access. The
+[offline harness](qualification.md#prepare) also verifies external denial
+and loopback access before running the browser suites.
 
 ## Board verification
 

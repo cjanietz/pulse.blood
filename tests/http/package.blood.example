@@ -4,7 +4,7 @@ Package {
     deps: [
         Dep { name: "pulse", caps: [] }
         Dep { name: "pulse_http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "html_dsl", source: .Git { url: "https://github.com/cjanietz/html.blood.git", rev: "7c51a9fedac03a65240345adcac53cbd93f94d59" }, caps: [] }
+        Dep { name: "html_dsl", source: .Git { url: "https://github.com/cjanietz/html.blood.git", rev: "0115b2d1ff0b5d96280f8e313ec94d87a14ba665" }, caps: [] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
 }

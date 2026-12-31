@@ -15,9 +15,11 @@ FAMILIES = [
     ("Forms", "bindings forms", "forms", "examples/tasks-view", "Decode with the application's message type. Keep rejected drafts on their originating form."),
     ("Watches", "topics", "topics", "examples/topics", "Publish typed interests after a change. Treat overflow as a reason to resynchronize."),
     ("Services", "service reader", "reconciliation", "examples/service", "Settle results against the current owner. Read from durable state after a feed gap."),
+    ("Observation and attribution", "observations attribution", "inspector", "tests/inspect/membership", "Opt in on a fresh registry. Use temporary references only and treat a gap as incomplete evidence."),
     ("HTTP", "lib document policy request", "http", "examples/live/server", "Authenticate before mounting. Validate origin and media type before decoding form input."),
     ("Streams", "pages protocol stream", "live", "examples/board/server", "Fence each attachment. Replace only complete roots and remount on incompatible builds."),
-    ("Operations", "deferred limits metrics operation", "limits", "examples/durable/server", "Reserve capacity before dispatch and release it on completion. Never retry an uncertain command automatically.")
+    ("Operations", "deferred limits metrics operation", "limits", "examples/durable/server", "Reserve capacity before dispatch and release it on completion. Never retry an uncertain command automatically."),
+    ("HTTP observations", "observations", "inspector", "examples/board/server", "Associate an action only after admission. Keep response and transport decisions independent.")
 ]
 
 
@@ -41,7 +43,7 @@ def members(body):
 
 def inventory(package):
     def blood(*args):
-        return json.loads(subprocess.check_output(["blood",*args,"--json"]))
+        return json.loads(subprocess.check_output(["blood",*args,"--frozen","--json"]))
     rows = blood("map","--sig",package)["sigs"]
     # map can label package-local helpers as pub. Only explicit exports and
     # derived impls for exported receivers are callable by this consumer.
@@ -58,7 +60,7 @@ def inventory(package):
         assert row["visibility"]=="pub" and key.startswith(package+".") and key not in table
         assert kind in ("struct","enum","impl","fn","const") and sig and "..." not in sig, key
         stem = Path(row["file"]).stem
-        families = FAMILIES[:5] if package=="pulse" else FAMILIES[5:]
+        families = FAMILIES[:6] if package=="pulse" else FAMILIES[6:]
         family, = [name for name,files,*_ in families if stem in files.split()]
         table[key] = [family,kind,sig]
         if key in bodies:
@@ -110,12 +112,13 @@ def controls(table):
     else:
         raise AssertionError("Missing API family accepted")
     for kind in ("field","fn"):
-        key = next(k for k,v in table.items() if v[1]==kind)
+        key = next(k for k,v in table.items() if v[1]==kind and (kind=="field" or "move " in v[2]))
         other = dict(table)
         if kind=="field":
-            del other[key]
+            other[key + "_substitute"] = other.pop(key)
         else:
-            other[key] = [*other[key][:2],"changed"]
+            other[key] = [*other[key][:2], other[key][2].replace("move ", "", 1)]
+        assert len(other) == len(table)
         try:
             compare(table,other)
         except ValueError:

@@ -1,10 +1,9 @@
 """One loopback origin, two release processes, a shared database and two tenants."""
 from contextlib import closing, ExitStack
 import json
-import subprocess
 import sys
 import time
-from metrics import ROOT, OUT
+from metrics import ROOT, OUT, resident_kib
 from prerequisites import profile as identity
 sys.path[:0] = [str(ROOT/"tests/storage"),str(ROOT/"tests/http")]
 from production import gauges, drain
@@ -20,8 +19,7 @@ def empty(values):
 
 
 def memory(site):
-    return sum(int(subprocess.check_output(["ps","-o","rss=","-p",str(p.pid)]))
-               for p in site.children.values())
+    return sum(resident_kib(p) for p in site.children.values())
 
 
 def count(site,n):

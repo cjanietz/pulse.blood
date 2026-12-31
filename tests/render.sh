@@ -18,5 +18,5 @@ test "nested region" {
     b.region(1, 500) { v => v.region(2, 100) { _ => } }
 }
 TEST
-if blood test -k 'nested region' --no-color >log 2>&1; then exit 1; fi
+if blood test --frozen -k 'nested region' --no-color >log 2>&1; then exit 1; fi
 grep -q "rejected dot_call: region .*client/nested_tests.blood" log || { cat log; exit 1; }

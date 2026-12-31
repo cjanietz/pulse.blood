@@ -1,0 +1,4 @@
+namespace pulse_inspect
+
+// The development channel has its own format independent of protocol v1.
+pub fn format_version() -> u64 { 1 }

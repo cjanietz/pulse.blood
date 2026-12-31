@@ -1,6 +1,6 @@
 # Application boundaries
 
-Blood 0.0.20 build 9858feae with store c0ae8ad1 supports both named
+Blood 0.0.25 with store e480e909 supports both named
 dispatch and a generic trait for projections. Prefer named application
 functions for one explicit match over the message enum. The seat and
 task probes in [experiments](../tests/experiments) exercise
@@ -9,6 +9,9 @@ reserve and a rename carrying ID and expected version. Task also checks
 `Preview<M>` and keeps the Stdio requirement on an application function.
 Use synchronous `pulse.fragment(limit, body)` with a borrowed model.
 Pass finished HTML to `h.insert` and continue reading the model.
+The [HTTP boundary](http.md) consumes a completed page exactly once.
+Only the adapter imports Blood's native HTML package. Keep the renderer
+at the same grant-free 2.0.0 revision in every builder client.
 
 Run `sh tests/pages.sh` to reproduce both clients in debug and release.
 The three deliberate failures check the closure diagnostic when storing a

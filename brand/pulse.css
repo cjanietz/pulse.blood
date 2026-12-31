@@ -1,0 +1,9 @@
+/* Pulse identity tokens. Importing this file leaves the host page's styles alone. */
+:root {
+  --pulse-ink: #0a0a0a;
+  --pulse-blood: #dc1f3a;
+  --pulse-paper: #f4f0e8;
+  --pulse-display: "Anton", Impact, "Arial Narrow", sans-serif;
+  --pulse-mono: "OpenMono Kinky", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --pulse-bold: "OpenMono", var(--pulse-mono);
+}

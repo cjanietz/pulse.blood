@@ -1,0 +1,45 @@
+namespace client
+
+fn burst(fd: std.os.Fd) needs { std.sys.Net, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let source = pulse.Trace.open(7,.{ history: 64, per_turn: 64 }) ?? { assert false; return }
+    let sender = pulse_inspect.Exporter.new()
+    assert pulse_inspect.hello(fd,7)
+    assert sender.drain(fd,source)
+    let partial = false
+    let blocked = false
+    for i in 0..64 {
+        source.begin_turn(i*100000000)
+        for j in 0..64 {
+            source.record(.{ kind: .Page, page: j+1 })
+        }
+        let previous = sender.backlog()
+        assert sender.drain(fd,source)
+        let left = sender.backlog()
+        assert left <= 8192
+        if left > 0 && left < 8192 { partial = true }
+        if left > 0 && left == previous { blocked = true }
+    }
+    assert partial && blocked
+    // Source history is full. The last observation drops, but page 1
+    // must be absent in the replacement checkpoint when reading resumes.
+    source.record(.{ kind: .Retired, page: 1 })
+    source.omit(2)
+    assert source.health().seq == 4097 && source.health().value == 1
+    std.sys.Stdio.write_out(std.bytes.of_str("stalled\n"))?
+    for i in 0..3000 {
+        source.begin_turn((i+64)*100000000)
+        if !sender.drain(fd,source) {
+            assert sender.backlog() == 0 && !sender.drain(fd,source)
+            return
+        }
+        std.sys.Clock.sleep(std.time.millis(4))
+    }
+    assert false
+}
+
+pub fn main() needs { std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let fd = std.os.from_raw(0i32)
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Process.ignore_sigpipe()
+    burst(fd)?
+}

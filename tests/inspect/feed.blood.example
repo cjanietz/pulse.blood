@@ -1,0 +1,78 @@
+namespace client
+
+fn durable_frame(mut s: Server) -> u64 {
+    let signer = s.signer.clone()
+    let board = Board {}
+    let frames = s.hub.frames(0,1,allowed,{ _ => 1 }) { b, move c => view(mut b,c,board,signer) } ?? []
+    frames.len()
+}
+
+fn deferred_write(mut s: Server, who: pulse.Scope, m: pulse.Mount) -> Finished {
+    s.hub.begin_action(true)
+    s.hub.bind_action(0,3)
+    let observation = s.hub.pause_action()
+    Finished { cmd: .{ who,mount: m,editor: .{ root: 6,form: 1 }, request: "private",
+        attachment: http.ConnId { slot: 1, gen: 1 }.raw(), input: .{ message: .Complete, id: .Some(1) },
+        write: .{ who,token: "private", expires: 10, inputs: "private" },observation: .Some(observation) },
+        outcome: .{ result: .Ok(.{ record: 1, version: 1, changed: true }), topics: [7,17] },
+        elapsed: .Some(12) }
+}
+
+test "durable observations" {
+    let who = pulse.Scope { session: 11, principal: 11, tenant: 1, route: 7, build: 1 }
+    let s = Server { hub: pulse_http.typed_hub<Topic>(pulse.Pages.new(4,500,50)),
+        routes: [.{ name: "boards", prefix: "/boards" }], limits: .{}, reader: pulse.Reader.new(1000,1),
+        policy: .{ origin: "http://127.0.0.1:8080", production: false }, users: [.{ who,editable: true }],
+        signer: .{ secret: "private", now: 0, turn: 1 }, proxy: "", script: "", style: "" }
+    assert s.hub.index.observe(31)
+    let i = s.hub.open(who,0,"/boards/7","secret",[1,2,3,4,5,6]) ?? 99
+    let m = s.hub.slots[i].mount
+    assert s.hub.join(0,.{ slot: 1, gen: 1 },0) && durable_frame(mut s) == 7
+    let done = deferred_write(mut s,who,m)
+    let feed = pulse.Feed<u64> { high: 65, floor: 0, changes: [
+        .{ position: 1,publication: .{ tenant: 1, topic: 7,version: 1 } }] }
+    cover_feed(mut s,feed,false)
+    assert s.hub.dispatch(100) == 2 && durable_frame(mut s) == 2
+    assert s.hub.index.sequence() == 1 && s.metrics.lag == 64
+    let reply = settle(mut s,done)
+    assert reply.status == 204
+    s.hub.response_code(reply.status)
+    assert s.hub.index.sequence() == 1 && durable_frame(mut s) == 2
+    s.reader.hint(1)
+    s.reader.hint(1)
+    assert s.reader.position == 1
+    poll_failed(mut s)
+    let .Some(stale) = s.hub.index.trace.event(s.hub.index.trace.health().seq) else { assert false; return }
+    assert stale.kind == .Feed && stale.code == 2 && stale.value == 64 && stale.limit == 1
+    let gap = pulse.Feed<u64> { floor: 64, high: 65 }
+    assert s.reader.resync(gap,{ _ => true })
+    cover_feed(mut s,gap,true)
+    assert durable_frame(mut s) == 6 && s.reader.position == 65 && s.metrics.lag == 0
+    s.reader.hint(65)
+    assert s.reader.wait_ms(s.now) == 1000 && s.hub.index.sequence() == 1
+    s.hub.index.publish(.{ tenant: 1, topic: .Board { id: 8 }, version: 2 })
+    let late = deferred_write(mut s,who,m)
+    s.hub.discard(0)
+    let gone = settle(mut s,late)
+    s.hub.response_code(gone.status)
+    assert gone.status == 409 && s.hub.index.sequence() == 2
+    let decisions = 0u64
+    let actions_seen = 0u64
+    let acks = 0u64
+    let recovery = 0u64
+    let feed_seen = 0u64
+    let other = 0u64
+    for j in 1..=s.hub.index.trace.health().seq {
+        let f = s.hub.index.trace.event(j) ?? { assert false; return }
+        if f.kind == .Publication {
+            assert f.action == 0
+            if f.code == 2 { feed_seen += 1; assert decisions == 0 && f.detail == 1 && f.value == 2 }
+            if f.code == 3 { other += 1; assert f.value == 0 }
+        }
+        if f.kind == .Action { actions_seen += 1 }
+        if f.kind == .Ack { acks += 1 }
+        if f.kind == .Decision { decisions += 1; assert f.code == 1 && f.value == 12 && f.limit == 1 }
+        if f.kind == .Selected && f.code == 6 { recovery += 1; assert f.action == 0 && f.publication == 0 }
+    }
+    assert feed_seen == 1 && other == 1 && acks == 1 && decisions == 2 && actions_seen == 2 && recovery == 6
+}

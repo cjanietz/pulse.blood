@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+. ./tests/environment.sh
 . ./tests/browser_env.sh
 py=$PULSE_PY
 "$py" -B tests/browser_inputs.py test

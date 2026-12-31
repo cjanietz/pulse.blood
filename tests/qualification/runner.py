@@ -19,12 +19,55 @@ from metrics import OUT
 
 FRAMES = [item["id"] for item in json.loads((ROOT/"tests/http/frames.json").read_text())]
 SAN = "ok listed=0 picked=22 executed=22 passed=22 failed=0 skipped=0 refused=0"
+INSPECTOR = """Checking client.durable observations
+Inspector durable activation, ordinary reporting, production refusal and independent shutdown passed
+Inspector reads left SQLite sessions, resources and admission gauges unchanged
+Inspector memory activation, ordinary reporting, production refusal and independent shutdown passed
+Inspector origin, application cookies, reuse, prior runs, rate and no-store passed
+Inspector four readers, fifth refusal, readmission, paginated cut and stalled readers passed
+Inspector ten rules, guide, invalid settings and independent viewer findings passed
+Checking client.closed capture
+Inspector wire, hostile inputs, errors and deliberate leak rejection passed
+Checking viewer.viewer access
+Inspector bounded drain, partial write recovery, final loss and live state passed
+Inspector stalled and disconnected during pending SQLite command with one effect
+Checking client.viewer rules
+Checking client.render diagnostic thresholds
+Checking client.transport diagnostic thresholds
+Checking client.loss diagnostic thresholds
+Checking client.diagnostic evidence
+Checking client.diagnostic gaps
+Checking client.transport evidence
+Checking client.encoded rejection
+Checking client.measured board
+Checking client.board decisions
+Checking client.merged reasons
+Checking client.observed lifetime
+Checking client.observed membership
+Checking client.observed scheduling
+Checking client.independent audience
+Checking client.indexed audience
+Checking pulse.indexed overflow
+Checking client.zero grant observer off
+Checking client.checkpoint boundary
+Checking client.loss while idle
+Checking client.inspection wire
+Checking client.temporary references
+Checking client.capture bounds
+Checking client.capture projection
+Checking client.timed region
+Checking client.pulse consumer version
+Inspector partial write, blocked peer, disconnect and board continuity passed
+Inspector workspace passed
+Inspector external feed, gap recovery, stalled revocation and drain passed
+Inspector termination at failed committed refresh, single effect and authorized recovery passed""".splitlines()
 # A marker is required exactly once in the command's output.
 CATALOG = {
     "core":[("sh tests/verify.sh",["Checking client.shared builder","Checking client.pulse consumer version",
              "Checking pulse.pulse package version --release"])],
-    "install":[("sh tests/install.sh",["Full revision, renderer and offline locks passed"])],
-    "reference":[("sh tests/reference.sh check",["pulse 227 public entries check","pulse_http 195 public entries check"])],
+    "install":[("sh tests/install.sh",["Git transport refusals passed",
+                                      "Full revision, renderer and offline locks passed"])],
+    "reference":[("sh tests/reference.sh check",["pulse 344 public entries check","pulse_http 218 public entries check"])],
     "guides":[("python3 -B tools/docs.py check",["Guide inventory and controls passed"])],
     "http":[("sh tests/http.sh native",["Native routing, policy, ownership, 303, 409 and 422 passed",
                                         "Native race passed with one 303 and one 409"]),
@@ -36,8 +79,17 @@ CATALOG = {
                     *["Wire "+frame+"\n" for frame in FRAMES]])],
     "cleanup":[("python3 -B tests/qualification/browser_cleanup.py",["Browser interruption controls passed"]),
                ("python3 -B tests/qualification/accessibility.py controls",["Manual evidence controls passed"])],
+    "inspector":[("sh tests/inspect.sh test", INSPECTOR),
+                 ("sh tests/inspect.sh rehearse", ["Inspector terminal rehearsal and interruption cleanup passed"]),
+                 ("sh tests/inspect.sh profile-controls", ["Paired inspection controls passed"])],
 }
 for engine in ("chromium","firefox"):
+    CATALOG["inspect-"+engine] = [
+        ("sh tests/inspect.sh browser", ["Inspector browser credential and storage privacy passed",
+            engine+" inspector keyboard live graph private actions and evidence passed",
+            engine+" inspector clock gaps merged failures retention isolation and distributions passed"]),
+        ("sh tests/inspect.sh acceptance", [engine+" inspector "+state+" concurrent board native live same-session and draft passed"
+            for state in ("enabled","off","stalled","disconnected")])]
     CATALOG[engine] = [
         ("sh tests/browser.sh test",[engine+" seat passed compete tabs interrupted lost_reply wire correlation fallback"]),
         ("sh tests/board.sh test",[engine+" board passed native live navigation_control accessibility navigation collaboration signals controls limits conflicts privacy race reconnect",engine+" extension passed archive"]),
@@ -46,7 +98,7 @@ for suite in SUITES:
     CATALOG[suite] = [("python3 -B tests/storage/suite.py "+suite,[suite+" suite passed"])]
 ROUTINE = list(CATALOG)
 for sanitizer in ("asan","ubsan"):
-    CATALOG[sanitizer] = [("blood test --"+sanitizer,[SAN])]
+    CATALOG[sanitizer] = [("blood test --frozen --"+sanitizer,[SAN])]
 CATALOG["load"] = [("sh tests/load.sh",["Watchers "+str(n)+" plus two tabs" for n in (1,10,100,126)]+["Load and drain passed"])]
 CATALOG["performance"] = [("sh tests/performance.sh",["Performance check passed"])]
 FULL = list(CATALOG)
@@ -92,13 +144,24 @@ def run_command(argv,markers,engine="chromium",deadline=420):
 
 
 def execute(name):
-    engine = "firefox" if name=="firefox" else "chromium"
+    engine = "firefox" if name in ("firefox","inspect-firefox") else "chromium"
     for command,markers in CATALOG[name]:
         if not run_command(command.split(),markers,engine):
             print("Failed",name,command,flush=True)
             return False
     print("Passed",name,flush=True)
     return True
+
+
+def inspect_suites(browsers_only=False):
+    source = profile()["source"]
+    names = ["inspect-chromium", "inspect-firefox"]
+    if not browsers_only:
+        names.insert(0, "inspector")
+    results = [execute(name) for name in names]
+    if not all(results) or profile()["source"] != source:
+        raise SystemExit("Incomplete inspector qualification")
+    print("Inspector qualification passed")
 
 
 def record(name,run,source,ok):
@@ -217,7 +280,7 @@ def controls():
         reject(lambda:check_run(damaged,FULL,source))
     assert not run_command([sys.executable,"-c","print('wrong result')"],[SAN])
     assert not run_command([sys.executable,"-c","import time;time.sleep(20)"],[SAN],deadline=.2)
-    assert not run_command(["blood","test","--exact","-k","pulse.missing-test"],[SAN])
+    assert not run_command(["blood","test","--frozen","--exact","-k","pulse.missing-test"],[SAN])
     for value in ("Cookie=secret","draft","?query=value","<form>"):
         secret = "PULSE_PRIVATE_"+value
         ok = run_command([sys.executable,"-c","print("+repr(secret)+")"],[secret])
@@ -245,6 +308,8 @@ if __name__=="__main__":
     if action in ("routine","automated","docs"):
         controls()
         run(action=="automated")
+    elif action in ("inspect", "inspect-browsers"):
+        inspect_suites(action=="inspect-browsers")
     elif action=="controls":
         controls()
     elif action=="rehearse":
@@ -254,5 +319,4 @@ if __name__=="__main__":
         print(json.dumps(support_limits(),sort_keys=True))
         print(action,"passed")
     else:
-        raise SystemExit("Use routine, automated, controls, check, rehearse or release")
-
+        raise SystemExit("Use routine, automated, controls, inspect, inspect-browsers, check, rehearse or release")

@@ -1,0 +1,24 @@
+namespace viewer
+
+test "viewer access" {
+    let a = Access { expires: 120010, reference: pulse_inspect.Monitor.new() }
+    for i in 0..6 { a.codes.push(.{ code: proof("invite-${i}"), bearer: proof("test-${i}") }) }
+    let first = a.codes[0].code.clone()
+    let last = a.codes[5].code.clone()
+    for _i in 0..8 { assert a.exchange("bad",10) is .Err(401) }
+    assert a.exchange(first,10009) is .Err(429)
+    let .Ok(one) = a.exchange(first,10010) else { assert false; return }
+    assert a.exchange(first,10010) is .Err(401)
+    for _i in 0..3 {
+        let c = a.codes[1].code.clone()
+        assert a.exchange(c,10010) is .Ok(_)
+    }
+    assert a.viewers.len() == 4 && a.exchange(last,10010) is .Err(429)
+    assert a.authenticate("Bearer ${one}",70009) is .Some(_)
+    assert a.exchange(last,70010) is .Ok(_) && a.viewers.len() == 2
+    let final = a.codes[0].code.clone()
+    assert a.exchange(final,120010) is .Err(401)
+    assert a.authenticate("Bearer ${one}",130009) is .None
+    a.expire(130010)
+    assert a.viewers.len() == 0 && a.codes.len() == 0
+}

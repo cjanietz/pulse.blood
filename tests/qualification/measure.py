@@ -4,16 +4,16 @@ import os
 from pathlib import Path
 import re
 import secrets
-import subprocess
 import sys
 import time
 from time import monotonic_ns as now
 from concurrent.futures import ThreadPoolExecutor
-from metrics import PLAN, OUT, ROOT, calibration, correlate, distribution, environment, assets
+from metrics import PLAN, OUT, ROOT, calibration, correlate, distribution, environment, assets, resident_kib
 from prerequisites import profile
 
 sys.path[:0] = [str(ROOT/"tests/http"), str(ROOT/"tests/storage")]
-from journeys import provision, sync_playwright, server, request
+from journeys import provision, sync_playwright, request
+from native import running_server
 from engine import launch
 from live import Stream
 from board_controls import live, visit
@@ -83,20 +83,15 @@ def exchange(base):
     return [max(lo for lo,_ in windows),min(hi for _,hi in windows)]
 
 
-def rss():
-    listing = subprocess.check_output(["ps","-o","rss=,command=","-ax","-o","ppid="],text=True)
-    return next(int(line.split()[0]) for line in listing.splitlines()
-                if line.split()[1] in ("./server","./control") and line.split()[-1]==str(os.getpid()))
-
-
 def trial(browser, mode, probe, result):
     for path in Path().glob("pulse.db*"):
         path.unlink()
     durable = mode=="durable"
     start = now()
-    with server("./server" if probe else "./control") as base, browser.new_context() as ctx:
+    binary = "./server" if probe else "./control"
+    with running_server(binary) as (base, process), browser.new_context() as ctx:
         result["startup"] = now()-start
-        idle = rss()
+        idle = resident_kib(process)
         Path("late").unlink(missing_ok=True)
         if durable:
             provision()
@@ -120,7 +115,7 @@ def trial(browser, mode, probe, result):
         assert roots > 0 and roots == p.locator('[data-revision]').count() == p.evaluate("meter.roots")
         result["roots"] = roots
         result["tab_heap"] = p.evaluate("performance.memory.usedJSHeapSize")
-        result["idle_rss_delta"] = rss()-idle
+        result["idle_rss_delta"] = resident_kib(process)-idle
         traffic = p.evaluate("meter.data")
         p.wait_for_timeout(PLAN["idle_ms"])
         result["idle_data"] = p.evaluate("meter.data")-traffic
@@ -159,7 +154,7 @@ def trial(browser, mode, probe, result):
         result["request"] = sum(size for _,size in posts[PLAN["warmup"]:])
         result["events"] = p.evaluate("meter.data")-traffic
         result["snapshots"] = p.evaluate("meter.roots")
-        result["rss_delta"] = rss()-idle
+        result["rss_delta"] = resident_kib(process)-idle
         start = now()
         with p.expect_request("**/status?*"):
             stream = Stream(base,"pulse="+ctx.cookies()[0]["value"],

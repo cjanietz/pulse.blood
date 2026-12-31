@@ -1,0 +1,18 @@
+namespace pulse_inspect
+
+// The host brackets the whole checked operation. A selective skip has no
+// duration, even if the clock advanced while checking the selection.
+pub fn timed_region<T: Copy + Eq>(mut b: pulse.Batch<T>, key: u64, limit: u64,
+    body: (mut pulse.View<T>) -> ()) -> Option<u64> needs { std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    let entered = b.render_region(key, limit, body)
+    let end = std.sys.Clock.now()
+    if !entered || end < start { return .None }
+    .Some(end - start)
+}
+
+pub fn measure<T: Copy + Eq>(mut times: pulse_http.RenderTimes, mut batch: pulse.Batch<T>, key: u64,
+    limit: u64, body: (mut pulse.View<T>) -> ()) needs { std.sys.Clock } {
+    let ns = timed_region(mut batch,key,limit,body) ?? return
+    if times.bodies.len() < 64 { times.bodies.push(.{ key, ns }) }
+}

@@ -42,6 +42,10 @@ pub struct WatchLimits {
 
 pub struct Registry<T: Copy + Eq> {
     priv limits: WatchLimits
+    trace: Trace = .{}
+    priv owners: Vec<Owner> = []
+    priv observed: Vec<ObservedBucket> = []
+    priv covered: Vec<Coverage> = []
     priv buckets: Vec<Bucket<T>> = []
     priv members: Vec<Membership<T>> = []
     priv count: u64 = 0
@@ -81,6 +85,7 @@ fn remove_target<T: Copy + Eq>(mut r: Registry<T>, target: Target) {
         i -= 1
         for j in 0..r.buckets[i].targets.len() {
             if r.buckets[i].targets[j] == target {
+                if r.trace.active() { remove_watch(mut r, i, target) }
                 let _gone = try r.buckets[i].targets.remove(j)
                 if j < r.buckets[i].cursor { r.buckets[i].cursor -= 1 }
                 if j < r.buckets[i].end { r.buckets[i].end -= 1 }
@@ -89,7 +94,10 @@ fn remove_target<T: Copy + Eq>(mut r: Registry<T>, target: Target) {
                 break
             }
         }
-        if r.buckets[i].targets.len() == 0 { let _empty = try r.buckets.remove(i) }
+        if r.buckets[i].targets.len() == 0 {
+            if r.trace.active() { remove_bucket(mut r, i) }
+            let _empty = try r.buckets.remove(i)
+        }
     }
 }
 
@@ -110,12 +118,13 @@ fn unlink<T: Copy + Eq>(mut r: Registry<T>, page: Mount, only: Option<u64>) {
 
 pub fn Registry.retire<T: Copy + Eq>(mut r: Registry<T>, page: Mount) {
     unlink(mut r, page, .None)
+    if r.trace.active() { discard_pending(mut r, page) }
     for j in 0..r.overflow.len() {
         if r.overflow[j] == page { let _gone = try r.overflow.remove(j); break }
     }
 }
 
-fn register<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, target: Target, topics: Vec<T>) {
+fn register<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, target: Target, topics: Vec<T>, label: (T) -> u64) {
     if topics.len() == 0 { return }
     for topic in topics {
         let i = for j in 0..r.buckets.len() {
@@ -126,6 +135,7 @@ fn register<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, target: Target, topi
         }
         r.buckets[i].targets.push(target)
         r.count += 1
+        if r.trace.active() { add_watch(mut r, i, target, label(topic)) }
     }
     r.members.push(Membership { target, topics: topics.clone() })
 }
@@ -133,6 +143,11 @@ fn register<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, target: Target, topi
 // Screen.install validates every staged root before the synchronous index swap.
 pub fn Registry.install<T: Copy + Eq>(mut r: Registry<T>, mut sc: Screen<T>, pages: Pages,
     scope: Scope, now: u64, move batch: Batch<T>, document: Option<u64> = .None) -> Result<html_dsl.Html, RenderFailure> {
+    r.install_labeled(mut sc, pages, scope, now, move batch, document, { _ => 0 })
+}
+
+pub fn Registry.install_labeled<T: Copy + Eq>(mut r: Registry<T>, mut sc: Screen<T>, pages: Pages,
+    scope: Scope, now: u64, move batch: Batch<T>, document: Option<u64>, label: (T) -> u64) -> Result<html_dsl.Html, RenderFailure> {
     let selected = batch.selected.clone()
     if document is .None && batch.staged.len() > 0 { selected.push(batch.staged[0].key) }
     if batch.failure is .Some(reason) { return .Err(reason) }
@@ -170,7 +185,7 @@ pub fn Registry.install<T: Copy + Eq>(mut r: Registry<T>, mut sc: Screen<T>, pag
         else { for k in selected { unlink(mut r, sc.page, .Some(k)) } }
         for root in sc.regions {
             if selected.len() > 0 && !includes(selected, root.key) { continue }
-            register(mut r, scope, Target { mount: sc.page, key: root.key }, root.watches.clone())
+            register(mut r, scope, Target { mount: sc.page, key: root.key }, root.watches.clone(), label)
         }
     }
     move result
@@ -179,7 +194,8 @@ pub fn Registry.install<T: Copy + Eq>(mut r: Registry<T>, mut sc: Screen<T>, pag
 pub fn Registry.sequence<T: Copy + Eq>(r: Registry<T>) -> u64 { r.sequence }
 
 // A notification carries no model data. Reads always use current authorized state.
-fn publish_key<T: Copy + Eq>(mut r: Registry<T>, tenant: u64, topic: T) {
+fn publish_key<T: Copy + Eq>(mut r: Registry<T>, tenant: u64, topic: T,
+    source: u64 = 3, action: u64 = 0, label: u64 = 0) {
     r.sequence += 1
     if r.limits.history > 0 {
         if r.journal.len() == r.limits.history { let _old = try r.journal.remove(0) }
@@ -188,15 +204,23 @@ fn publish_key<T: Copy + Eq>(mut r: Registry<T>, tenant: u64, topic: T) {
     for i in 0..r.buckets.len() {
         let k = r.buckets[i].key
         if k.tenant != tenant || k.topic != topic { continue }
+        if r.trace.active() { observe_publication(mut r, .Some(i), source, action, label) }
         r.buckets[i].end = r.buckets[i].targets.len()
         r.buckets[i].wrap = r.buckets[i].cursor
-        break
+        return
     }
+    if r.trace.active() { observe_publication(mut r, .None, source, action, label) }
 }
 
 pub fn Registry.committed<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, result: Outcome<T>) {
     if result.status != .Committed { return }
-    for topic in unique(result.topics) { publish_key(mut r, scope.tenant, topic.clone()) }
+    for topic in unique(result.topics) { publish_key(mut r, scope.tenant, topic.clone(), 1) }
+}
+
+pub fn Registry.committed_by<T: Copy + Eq>(mut r: Registry<T>, scope: Scope, result: Outcome<T>,
+    action: u64, label: (T) -> u64) {
+    if result.status != .Committed { return }
+    for topic in unique(result.topics) { publish_key(mut r, scope.tenant, topic.clone(), 1, action, label(topic)) }
 }
 
 fn schedule<T: Copy + Eq>(mut r: Registry<T>, target: Target) {
@@ -229,6 +253,7 @@ pub fn Registry.advance<T: Copy + Eq>(mut r: Registry<T>, budget: u64) -> u64 {
         let j = r.buckets[i].cursor
         let target = r.buckets[i].targets[j]
         r.buckets[i].cursor += 1
+        if r.trace.active() { observe_visit(mut r, i, target) }
         schedule(mut r, target)
         visits += 1
     }
@@ -256,4 +281,8 @@ pub struct Publication<T: Copy + Eq> { tenant: u64, topic: T, version: u64 }
 
 pub fn Registry.publish<T: Copy + Eq>(mut r: Registry<T>, change: Publication<T>) {
     publish_key(mut r, change.tenant, change.topic.clone())
+}
+
+pub fn Registry.feed_entry<T: Copy + Eq>(mut r: Registry<T>, change: Publication<T>, label: u64) {
+    publish_key(mut r, change.tenant, change.topic.clone(), 2, 0, label)
 }

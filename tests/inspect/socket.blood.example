@@ -1,0 +1,31 @@
+namespace client
+
+fn exercise_socket() needs { std.sys.Process, std.sys.Net, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    // The launcher gives us ownership of one connected socket as fd 0.
+    let fd = std.os.from_raw(0i32)
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Process.ignore_sigpipe()
+    std.sys.Net.set_nonblocking(fd, true)?
+    exercise_writes(fd)?
+}
+
+fn exercise_writes(fd: std.os.Fd) needs { std.sys.Net, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let tx = std.bytes.Bytes.new()
+    for _i in 0..8192 { tx.push_str("0123456789abcdef") }
+    let at = 0u64
+    let blocked = false
+    for _i in 0..32 {
+        match pulse_inspect.send_once(fd, tx, at) {
+            .Wrote(n) => { at += n }
+            .Blocked => { blocked = true; break }
+            .Closed => { assert false; return }
+        }
+    }
+    assert at > 0 && at < tx.len() && blocked
+    std.sys.Stdio.write_out(std.bytes.of_str("blocked\n"))?
+    for _i in 0..500 {
+        if pulse_inspect.send_once(fd, tx, at) is .Closed { return }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    assert false
+}

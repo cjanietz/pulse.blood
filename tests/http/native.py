@@ -13,6 +13,12 @@ from urllib.parse import urlsplit, urlencode
 
 @contextlib.contextmanager
 def server(binary="./server", timeout=8):
+    with running_server(binary, timeout) as (base, _):
+        yield base
+
+
+@contextlib.contextmanager
+def running_server(binary="./server", timeout=8):
     def interrupted(*_):
         raise SystemExit(1)
 
@@ -23,7 +29,7 @@ def server(binary="./server", timeout=8):
                 raise TimeoutError("Pulse server did not start")
             url = urlsplit(proc.stdout.readline().strip())
             assert url.hostname == "127.0.0.1" and url.port, "missing loopback URL"
-            yield f"http://127.0.0.1:{url.port}"
+            yield f"http://127.0.0.1:{url.port}", proc
         finally:
             signal.signal(signal.SIGTERM, old)
             if proc.poll() is None:

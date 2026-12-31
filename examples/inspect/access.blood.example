@@ -1,0 +1,82 @@
+namespace viewer
+
+// Six independent invitations, at most four concurrent readers. An
+// expired or explicitly released session never revives its invitation.
+struct Invitation { code: str, bearer: str }
+struct Session {
+    proof: str
+    until: u64
+    reading: bool = false
+    monitor: pulse_inspect.Monitor
+}
+struct Access {
+    codes: Vec<Invitation> = []
+    viewers: Vec<Session> = []
+    expires: u64
+    window: u64 = 0
+    attempts: u64 = 0
+    reference: pulse_inspect.Monitor
+}
+
+fn secret() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(32)?
+    std.enc.hex_32(std.crypto.sha256(bytes))
+}
+
+fn issue(now: u64) -> Access needs { std.sys.Random } fails { std.os.Errno } {
+    let a = Access { expires: now+120000, reference: pulse_inspect.Monitor.new() }
+    for _i in 0..6 {
+        a.codes.push(.{ code: secret()?, bearer: secret()? })
+    }
+    move a
+}
+
+fn Access.expire(mut a: Access, now: u64) {
+    if now >= a.expires { a.codes.clear() }
+    let i = a.viewers.len()
+    while i > 0 {
+        i -= 1
+        if a.viewers[i].until <= now { let _gone = try a.viewers.swap_remove(i) }
+    }
+}
+
+fn proof(value: str) -> str { std.enc.hex_32(std.crypto.sha256(value)) }
+
+fn Access.exchange(mut a: Access, code: str, now: u64) -> Result<str,u16> {
+    a.expire(now)
+    if a.window <= now {
+        a.window = now+10000
+        a.attempts = 0
+    }
+    if a.attempts >= 8 { return .Err(429) }
+    a.attempts += 1
+    if code.len != 64 { return .Err(401) }
+    let digest = proof(code)
+    for i in 0..a.codes.len() {
+        if proof(a.codes[i].code) != digest { continue }
+        if a.viewers.len() == 4 { return .Err(429) }
+        let invite = a.codes.swap_remove(i) ?? return .Err(401)
+        let token = invite.bearer.clone()
+        a.viewers.push(.{ proof: proof("Bearer ${token}"), until: now+60000, monitor: a.reference.viewer() })
+        return .Ok(move token)
+    }
+    .Err(401)
+}
+
+fn Access.authenticate(mut a: Access, authorization: str, now: u64) -> Option<u64> {
+    a.expire(now)
+    if authorization.len != 71 { return .None }
+    let digest = proof(authorization)
+    for i in 0..a.viewers.len() {
+        if a.viewers[i].proof == digest {
+            a.viewers[i].until = now+60000
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn Access.update(mut a: Access, t: pulse.Trace) {
+    a.reference.update(t)
+    for i in 0..a.viewers.len() { a.viewers[i].monitor.update(t) }
+}

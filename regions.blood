@@ -58,6 +58,7 @@ pub struct Batch<T: Copy + Eq> {
     priv only: Option<u64>
     priv selected: Vec<u64> = []
     priv staged: Vec<Region<T>> = []
+    priv unfinished: Option<u64> = .None
     priv watch_limit: u64 = 18446744073709551615u64
     priv failure: Option<RenderFailure> = .None
 }
@@ -78,30 +79,59 @@ fn includes(keys: Vec<u64>, key: u64) -> bool {
 
 pub fn Batch.region<T: Copy + Eq>(mut b: Batch<T>, key: u64, limit: u64,
     body: (mut View<T>) -> ()) {
-    if b.selected.len() > 0 && !includes(b.selected, key) { return }
-    if b.only is .Some(selected) && selected != key { return }
-    if b.failure is .Some(_) { return }
+    let _executed = b.render_region(key, limit, body)
+}
+
+// True means the body ran, including when checked output later failed.
+// This lets a host measure the operation without retaining a callback.
+pub fn Batch.render_region<T: Copy + Eq>(mut b: Batch<T>, key: u64, limit: u64,
+    body: (mut View<T>) -> ()) -> bool {
+    if b.selected.len() > 0 && !includes(b.selected, key) { return false }
+    if b.only is .Some(selected) && selected != key { return false }
+    if b.failure is .Some(_) { return false }
     for r in b.staged {
-        if r.key == key { b.failure = .Some(.Duplicate); return }
+        if r.key == key { b.failure = .Some(.Duplicate); return false }
     }
-    if b.base == 18446744073709551615u64 { b.failure = .Some(.Stale); return }
+    if b.base == 18446744073709551615u64 { b.failure = .Some(.Stale); return false }
     let revision = b.base + 1
     let ctx: View<T> = View { key, watch_limit: b.watch_limit, page: b.page, writer: html_dsl.LimitedBuilder.new(.{ max_output_bytes: limit }) }
     let root = "pulse-${key}"
     ctx.claim(root)
     body(mut ctx)
-    if ctx.failure is .Some(e) { b.failure = .Some(e); return }
+    b.unfinished = .Some(key)
+    if ctx.failure is .Some(e) { b.failure = .Some(e); return true }
     let content = ctx.writer.finish()
     let result = match content {
-        .Err(reason) => { b.failure = .Some(.Html(reason)); return }
+        .Err(reason) => { b.failure = .Some(.Html(reason)); return true }
         .Ok(inner) => fragment(limit) { h =>
             h.div(html_dsl.Attrs.id(root).data("revision", "${revision}")) { child => child.insert(inner) }
         }
     }
     match result {
         .Err(reason) => b.failure = .Some(.Html(reason))
-        .Ok(html) => b.staged.push(Region { key, revision, html: move html, watches: move ctx.topics, ids: move ctx.ids })
+        .Ok(html) => {
+            b.unfinished = .None
+            b.staged.push(Region { key, revision, html: move html, watches: move ctx.topics, ids: move ctx.ids })
+        }
     }
+    true
+}
+
+pub fn Batch.executed<T: Copy + Eq>(b: Batch<T>, key: u64) -> bool {
+    if b.unfinished == .Some(key) { return true }
+    for r in b.staged { if r.key == key { return true } }
+    false
+}
+
+@derive(Copy)
+pub struct RegionSize { revision: u64, bytes: u64 }
+
+pub fn Screen.installed_size<T: Copy + Eq>(s: Screen<T>, pages: Pages, scope: Scope, now: u64, key: u64) -> Option<RegionSize> {
+    if !pages.live(s.page, scope, now) { return .None }
+    for r in s.regions {
+        if r.key == key { return .Some(RegionSize { revision: r.revision, bytes: r.html.read().len }) }
+    }
+    .None
 }
 
 pub fn Screen.snapshot<T: Copy + Eq>(s: Screen<T>, pages: Pages, scope: Scope, now: u64, key: u64) -> Option<Region<T>> {

@@ -2,7 +2,7 @@
 
 ## Prepare
 
-Use the [pinned toolchain](installation.md) and Python 3.11. From the
+Use the [isolated toolchain](development.md#select-blood-0025) and Python 3.11. From the
 checkout or an extracted public tree, run the following with network access.
 
 ```sh
@@ -11,6 +11,31 @@ sh tests/http.sh fetch
 sh tests/storage.sh fetch
 sh tests/browser.sh fetch
 ```
+
+Keep the complete private `PULSE_CACHE`, including hidden Git, tag and
+workspace receipts. Each replay needs its original lock. On macOS, run
+`python3 -B tests/offline.py sh tests/qualification.sh routine` or prefix
+another verification command with `python3 -B tests/offline.py`. This sets
+`PULSE_OFFLINE=1` and restricts outbound IP traffic to loopback with
+`sandbox-exec` for the command, compiler, application servers and Chromium.
+
+Firefox needs its own macOS content sandbox. The harness launches the
+pinned Playwright driver on a private loopback endpoint outside the outer
+sandbox. Each Firefox connection starts a fresh browser with its built-in
+sandbox and a local proxy that refuses non-loopback HTTP and HTTPS.
+Before testing, the harness requires a successful loopback page and a
+403 for a reserved `.invalid` request observed by that proxy. No proxy
+settings persist. Use `python3 -B tests/package_controls.py` to check missing,
+corrupt and interrupted clients. Never repair an input during verification.
+The local `sh tests/install.sh` fixture also checks the actual Git child
+process. A file-only preparation must reject HTTPS, and an HTTPS-only
+preparation must reject a local file, even with conflicting ambient settings.
+Neither refusal test needs an external origin.
+For a detached source rehearsal run `sh tests/export_check.sh working` in
+the prepared working-tree export. The default command instead requires a
+clean full checkout and uses its Git archive. Both compare every source
+byte and reuse external packages. Keep the two browser environments under
+the prepared checkout's ignored tools directory.
 
 ## Decisions
 
@@ -23,6 +48,11 @@ root with fixed arguments and deadlines. The disposable Git install uses
 the prepared renderer. Run `sh tests/qualification.sh check` to recheck
 the automated evidence and `sh tests/qualification.sh controls` for
 rejection controls. The latter does not confer qualification.
+
+The [inspector checks](inspector.md#verify-the-inspector) also run in the
+routine profile. The separate [overhead profile](performance.md#inspector-overhead)
+requires the pre-change control. Hosted extended runs exercise it without
+changing the reference thresholds or replacing a release measurement.
 
 The release check `sh tests/qualification.sh release` revalidates the
 automated evidence and reports the [support limits](compatibility.md).

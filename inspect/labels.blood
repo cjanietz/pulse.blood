@@ -1,0 +1,38 @@
+namespace pulse_inspect
+
+// Labels come only from this catalog. Unrecognized application types
+// never fall back to their name, request text or a formatted topic.
+pub fn action_label(id: u64) -> str {
+    match id {
+        1 => "Create"
+        2 => "Rename"
+        3 => "Complete"
+        4 => "Reopen"
+        5 => "Delete"
+        6 => "Reserve"
+        7 => "Release"
+        _ => "Action"
+    }
+}
+
+pub fn topic_label(id: u64) -> str {
+    match id {
+        1 => "Board"
+        2 => "Task"
+        3 => "Seat"
+        _ => "Topic"
+    }
+}
+
+pub fn root_label(id: u64) -> str {
+    match id {
+        1 => "Search"
+        2 => "List"
+        3 => "Count"
+        4 => "Create"
+        5 => "Editor"
+        6 => "Notice"
+        7 => "Seat"
+        _ => "Region"
+    }
+}

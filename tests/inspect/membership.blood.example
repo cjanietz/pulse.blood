@@ -1,0 +1,141 @@
+namespace client
+
+fn who() -> pulse.Scope { pulse.Scope { session: 11, principal: 21, tenant: 31, route: 41, build: 1 } }
+
+fn installed_watches(r: pulse.Registry<u64>, sc: pulse.Screen<u64>, pages: pulse.Pages, m: pulse.Mount, key: u64) {
+    let target = pulse.Target { mount: m, key }
+    let refs = r.references(m, .Some(key))
+    let .Some(snapshot) = sc.snapshot(pages, who(), 1, key) else { assert false; return }
+    let expected = r.watches(target)
+    assert expected.len() == snapshot.watches.len()
+    let count = 0u64
+    for i in 0..r.trace.health().detail {
+        let row = r.trace.state(i) ?? { assert false; return }
+        if row.kind != .Watch || row.root != refs.root { continue }
+        assert row.page == refs.page && row.connection == refs.connection && row.topic != 0
+        count += 1
+        let actual = for topic in expected { if topic == row.code { break true } } else { false }
+        let shown = for topic in snapshot.watches { if topic == row.code { break true } } else { false }
+        let reverse = for other in r.targets(who(), row.code) { if other == target { break true } } else { false }
+        assert actual && shown && reverse
+    }
+    assert count == expected.len()
+}
+
+test "observed membership" {
+    let p = pulse.Pages.new(1, 100, 5)
+    let .Ok(m) = p.mount(98123, who(), true, 0) { _ => } else { assert false; return }
+    let sc = pulse.screen<u64>(m)
+    let r = pulse.registry<u64>()
+    assert r.observe(1) && r.track(m,[41,42]) > 0
+    let _refs = r.connect_trace(m)
+    let late = r.begin(sc)
+    late.region(41, 500) { v => v.watch(3) }
+    let first = r.begin(sc)
+    first.region(41, 500) { v => v.watch(1); v.watch(2); v.watch(1) }
+    first.region(42, 500) { v => v.watch(1); v.claim("taken") }
+    assert r.install_labeled(mut sc,p,who(),1,move first,.Some(2000),{ t => t }) is .Ok(_)
+    installed_watches(r,sc,p,m,41)
+    installed_watches(r,sc,p,m,42)
+    let before = r.trace.health()
+    assert r.install(mut sc,p,who(),1,move late) is .Err(.Stale)
+    let bad = r.begin(sc)
+    bad.region(41, 500) { v => v.watch(3); v.claim("taken") }
+    assert r.install(mut sc,p,who(),1,move bad) is .Err(.Duplicate)
+    assert r.trace.health() == before
+    installed_watches(r,sc,p,m,41)
+    let edit = r.begin(sc)
+    edit.region(41, 500) { v => v.watch(2); v.watch(3) }
+    assert r.install_labeled(mut sc,p,who(),1,move edit,.None,{ t => t }) is .Ok(_)
+    installed_watches(r,sc,p,m,41)
+    installed_watches(r,sc,p,m,42)
+    let clear = r.begin(sc)
+    clear.region(41, 500) { _ => }
+    assert r.install(mut sc,p,who(),1,move clear) is .Ok(_)
+    installed_watches(r,sc,p,m,41)
+    installed_watches(r,sc,p,m,42)
+    r.retire(m)
+    assert r.len() == 0 && r.trace.health().detail == 0
+    assert r.targets(who(),1).len() == 0
+    assert r.watches(.{ mount: m, key: 42 }).len() == 0
+}
+
+fn subscribed(mut p: pulse.Pages, mut r: pulse.Registry<u64>, id: u64, topic: u64) -> Option<pulse.Mount> {
+    let .Ok(m) = p.mount(id, who(), true, 0) { _ => } else { return .None }
+    if r.trace.active() {
+        let _owner = r.track(m,[1])
+        let _refs = r.connect_trace(m)
+    }
+    let sc = pulse.screen<u64>(m)
+    let b = r.begin(sc)
+    b.region(1, 200) { v => v.watch(topic); v.watch(topic) }
+    assert r.install_labeled(mut sc,p,who(),1,move b,.None,{ t => t }) is .Ok(_)
+    .Some(m)
+}
+
+fn schedule_trace(enabled: bool) -> Vec<u64> {
+    let p = pulse.Pages.new(6,100,5)
+    let r = pulse.registry<u64>()
+    if enabled { assert r.observe(42) }
+    let a = subscribed(mut p,mut r,101,1) ?? { assert false; return [] }
+    let b = subscribed(mut p,mut r,102,1) ?? { assert false; return [] }
+    let c = subscribed(mut p,mut r,103,2) ?? { assert false; return [] }
+    let first = pulse.Publication<u64> { tenant: who().tenant, topic: 1, version: 1 }
+    r.publish(first)
+    r.publish(.{ tenant: who().tenant, topic: 2, version: 1 })
+    let ids: Vec<u64> = []
+    assert r.advance(1) == 1
+    let .Some(one) = r.next_target() else { assert false; return [] }
+    assert one.mount == a
+    ids.push(one.mount.id())
+    let d = subscribed(mut p,mut r,104,1) ?? { assert false; return [] }
+    r.publish(first)
+    assert r.advance(1) == 1
+    let .Some(two) = r.next_target() else { assert false; return [] }
+    assert two.mount == c
+    ids.push(two.mount.id())
+    assert r.advance(100) == 3
+    for _i in 0..3 {
+        let .Some(next) = r.next_target() else { assert false; return [] }
+        ids.push(next.mount.id())
+    }
+    assert !r.busy()
+    r.publish(first)
+    r.retire(b)
+    r.retire(d)
+    assert r.advance(100) == 1
+    let .Some(last) = r.next_target() else { assert false; return [] }
+    ids.push(last.mount.id())
+    assert last.mount == a && !r.busy()
+    if enabled {
+        let publications = 0u64
+        let visits = 0u64
+        for seq in 1..=r.trace.health().seq {
+            let f = r.trace.event(seq) ?? { assert false; return [] }
+            if f.kind == .Publication {
+                publications += 1
+                if publications == 1 { assert f.value == 2 && f.limit == 0 }
+                if publications == 2 { assert f.value == 1 && f.limit == 0 }
+                if publications == 3 { assert f.value == 3 && f.limit == 1 }
+                if publications == 4 { assert f.value == 3 && f.limit == 0 }
+            }
+            if f.kind == .Visit {
+                visits += 1
+                if f.page == r.references(b).page { assert f.value == 2 }
+                else { assert f.value == 1 }
+                if visits == 1 { assert publications == 2 && f.page == r.references(a).page }
+                if visits == 2 { assert f.page == r.references(c).page }
+                if visits == 4 { assert f.page == r.references(d).page }
+            }
+        }
+        assert visits == 6 && publications == 4 && r.trace.health().value == 0
+    }
+    move ids
+}
+
+test "observed scheduling" {
+    let ordinary = schedule_trace(false)
+    let observed = schedule_trace(true)
+    assert ordinary.len() == 6 && ordinary.len() == observed.len()
+    for i in 0..ordinary.len() { assert ordinary[i] == observed[i] }
+}

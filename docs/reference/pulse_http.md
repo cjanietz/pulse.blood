@@ -97,8 +97,10 @@ Fence each attachment. Replace only complete roots and remount on incompatible b
 - `pulse_http.Frame.valid` (fn) — `pub fn Frame.valid(f: Frame, kind: str) -> bool`
 - `pulse_http.Hub` (struct) — `pub struct Hub<T: Copy + Eq>`
 - `pulse_http.Hub.closed` (fn) — `pub fn Hub.closed<T: Copy + Eq>(mut h: Hub<T>, id: http.ConnId, now: u64)`
+- `pulse_http.Hub.closed_with` (fn) — `pub fn Hub.closed_with<T: Copy + Eq>(mut h: Hub<T>, id: http.ConnId, now: u64, reason: http.StreamCloseReason)`
 - `pulse_http.Hub.command` (fn) — `pub fn Hub.command<T: Copy + Eq>(h: Hub<T>, policy: Policy, key: [u8], who: pulse.Scope, now: u64, req: http.WireRequest, rx: [u8]) -> Result<Command,u16>`
 - `pulse_http.Hub.complete` (fn) — `pub fn Hub.complete<T: Copy + Eq>(mut h: Hub<T>, i: u64, result: pulse.Outcome<T>, request: str, dest: str, routes: [Route], feedback: Option<u64> = .None) -> Option<http.Response>`
+- `pulse_http.Hub.complete_labeled` (fn) — `pub fn Hub.complete_labeled<T: Copy + Eq>(mut h: Hub<T>, i: u64, result: pulse.Outcome<T>, request: str, dest: str, routes: [Route], feedback: Option<u64>, label: (T) -> u64) -> Option<http.Response>`
 - `pulse_http.Hub.delivery` (fn) — `pub fn Hub.delivery<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, view: (mut pulse.Batch<T>, move Context) -> ()) -> Option<Vec<Event>>`
 - `pulse_http.Hub.discard` (fn) — `pub fn Hub.discard<T: Copy + Eq>(mut h: Hub<T>, i: u64)`
 - `pulse_http.Hub.dispatch` (fn) — `pub fn Hub.dispatch<T: Copy + Eq>(mut h: Hub<T>, budget: u64) -> u64`
@@ -109,10 +111,12 @@ Fence each attachment. Replace only complete roots and remount on incompatible b
 - `pulse_http.Hub.field.pages` (field) — `pages: pulse.Pages`
 - `pulse_http.Hub.field.slots` (field) — `slots: Vec<Page<T>> = []`
 - `pulse_http.Hub.flush` (fn) — `pub fn Hub.flush<T: Copy + Eq>(mut h: Hub<T>, mut reactor: http.Reactor, transport: http.SocketTransport, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, view: (mut pulse.Batch<T>, move Context) -> ()) needs { std.sys.Net, std.sys.Poll }`
+- `pulse_http.Hub.flush_measured` (fn) — `pub fn Hub.flush_measured<T: Copy + Eq>(mut h: Hub<T>, mut reactor: http.Reactor, transport: http.SocketTransport, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, label: (T) -> u64, clock: () -> Option<u64>, view: (mut pulse.Batch<T>, move Context) -> RenderTimes) needs { std.sys.Net, std.sys.Poll }`
 - `pulse_http.Hub.frames` (fn) — `pub fn Hub.frames<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, view: (mut pulse.Batch<T>, move Context) -> ()) -> Option<Vec<Event>>`
 - `pulse_http.Hub.invalidate` (fn) — `pub fn Hub.invalidate<T: Copy + Eq>(mut h: Hub<T>, who: pulse.Scope)`
 - `pulse_http.Hub.join` (fn) — `pub fn Hub.join<T: Copy + Eq>(mut h: Hub<T>, i: u64, id: http.ConnId, now: u64) -> bool`
 - `pulse_http.Hub.lookup` (fn) — `pub fn Hub.lookup<T: Copy + Eq>(h: Hub<T>, wire: str, who: pulse.Scope, now: u64) -> Result<u64,u16>`
+- `pulse_http.Hub.measured_frames` (fn) — `pub fn Hub.measured_frames<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, allowed: (pulse.Scope) -> bool, version: (pulse.Scope) -> u64, label: (T) -> u64, view: (mut pulse.Batch<T>, move Context) -> RenderTimes) -> Option<Vec<Event>>`
 - `pulse_http.Hub.new` (fn) — `pub fn Hub.new(pages: pulse.Pages) -> Hub<u64>`
 - `pulse_http.Hub.open` (fn) — `pub fn Hub.open<T: Copy + Eq>(mut h: Hub<T>, who: pulse.Scope, now: u64, path: str, token: str, keys: Vec<u64>, query: str = "") -> Option<u64>`
 - `pulse_http.Hub.outcome` (fn) — `pub fn Hub.outcome<T: Copy + Eq>(mut h: Hub<T>, i: u64, status: pulse.Status, request: str, dest: str, routes: [Route], feedback: Option<u64> = .None) -> Option<http.Response>`
@@ -219,3 +223,29 @@ Reserve capacity before dispatch and release it on completion. Never retry an un
 - `pulse_http.deadline` (fn) — `pub fn deadline(key: [u8], who: pulse.Scope, family: u64, record: u64, token: str) -> Option<i64>`
 - `pulse_http.defer_reply` (fn) — `pub fn defer_reply(mut tx: std.bytes.Bytes) -> http.StreamAction`
 - `pulse_http.issue` (fn) — `pub fn issue(key: [u8], who: pulse.Scope, family: u64, record: u64, nonce: str, expires: i64) -> str`
+
+## HTTP observations
+
+Associate an action only after admission. Keep response and transport decisions independent.
+
+[Guide](../inspector.md) · [Client](../../examples/board/server.blood.example)
+
+- `pulse_http.Hub.batch_cost` (fn) — `pub fn Hub.batch_cost<T: Copy + Eq>(mut h: Hub<T>, i: u64, code: u64, ns: u64)`
+- `pulse_http.Hub.begin_action` (fn) — `pub fn Hub.begin_action<T: Copy + Eq>(mut h: Hub<T>, live: bool)`
+- `pulse_http.Hub.bind_action` (fn) — `pub fn Hub.bind_action<T: Copy + Eq>(mut h: Hub<T>, i: u64, label: u64)`
+- `pulse_http.Hub.command_turn` (fn) — `pub fn Hub.command_turn<T: Copy + Eq>(mut h: Hub<T>, start: u64, end: u64)`
+- `pulse_http.Hub.decision` (fn) — `pub fn Hub.decision<T: Copy + Eq>(mut h: Hub<T>, status: pulse.Status, elapsed_ns: Option<u64> = .None)`
+- `pulse_http.Hub.handoff` (fn) — `pub fn Hub.handoff<T: Copy + Eq>(mut h: Hub<T>, i: u64, id: http.ConnId, cursor: u64, result: Option<http.SsePush>, queued: Option<u64>)`
+- `pulse_http.Hub.pause_action` (fn) — `pub fn Hub.pause_action<T: Copy + Eq>(mut h: Hub<T>) -> ObservedAction`
+- `pulse_http.Hub.queue_sample` (fn) — `pub fn Hub.queue_sample<T: Copy + Eq>(mut h: Hub<T>, i: u64, queued: Option<u64>)`
+- `pulse_http.Hub.response_code` (fn) — `pub fn Hub.response_code<T: Copy + Eq>(mut h: Hub<T>, status: u16)`
+- `pulse_http.Hub.resume_action` (fn) — `pub fn Hub.resume_action<T: Copy + Eq>(mut h: Hub<T>, a: ObservedAction)`
+- `pulse_http.Hub.stop_observing` (fn) — `pub fn Hub.stop_observing<T: Copy + Eq>(mut h: Hub<T>)`
+- `pulse_http.ObservedAction` (struct) — `pub struct ObservedAction`
+- `pulse_http.RegionDuration` (struct) — `pub struct RegionDuration`
+- `pulse_http.RegionDuration.field.key` (field) — `key: u64`
+- `pulse_http.RegionDuration.field.ns` (field) — `ns: u64`
+- `pulse_http.RenderTimes` (struct) — `pub struct RenderTimes`
+- `pulse_http.RenderTimes.field.bodies` (field) — `bodies: Vec<RegionDuration> = []`
+- `pulse_http.RenderTimes.field.end_ns` (field) — `end_ns: Option<u64> = .None`
+- `pulse_http.RenderTimes.field.view_ns` (field) — `view_ns: Option<u64> = .None`

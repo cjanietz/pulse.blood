@@ -22,7 +22,7 @@ publish twice. An uncertain operation requires a read, never a repeated POST.
 
 ## Local SQLite
 
-On the reference macOS arm64 host with Blood 0.0.20, use the same-revision
+In the [private macOS arm64 environment](development.md#select-blood-0025) with Blood 0.0.25, use the same-revision
 [workspace](../tests/storage/workspace.blood.example) and
 [client](../tests/storage/package.blood.example). The optional pulse_sqlite
 member owns a direct bsqlite edge with Clock, Fs and Stdio. Those grants
@@ -47,7 +47,9 @@ The deferred route reserves a raw stream, writes only the HTTP version
 prefix and disables heartbeats until the final response closes the socket.
 
 Use an application-owned private directory on a local filesystem. Keep
-the database with its WAL and shared memory files. Before an upgrade
+the database with its WAL and shared memory files. The schema probe also
+checks reopening after a multiply linked WAL or shared memory file is
+refused. Do not copy or link active sidecars between databases. Before an upgrade
 stop writers and create a consistent SQLite backup. The schema check
 interrupts the second migration with a conflicting table, confirms rollback,
 restores a disposable backup, upgrades and checks the original receipts,

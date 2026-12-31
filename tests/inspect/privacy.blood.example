@@ -1,0 +1,38 @@
+namespace client
+
+test "closed capture" {
+    let secret = 94787234122141431u64
+    let who = pulse.Scope { session: secret, principal: secret, tenant: secret, route: secret, build: secret }
+    let h = pulse_http.Hub.new(pulse.Pages.new(1,100,10))
+    assert h.index.observe(15)
+    let i = h.open(who,0,"/private/${secret}","proof-${secret}",[secret],"q=${secret}") ?? 99
+    assert h.join(i,.{ slot: 1, gen: 1 },1)
+    let frames = h.frames(i,2,{ _ => true },{ _ => 1 }) { b, move _ctx =>
+        b.region(secret,1024) { v =>
+            v.watch(secret)
+            v.render { html => html.p("draft-${secret}") }
+        }
+    } ?? []
+    assert frames.len() == 2
+    h.begin_action(true)
+    h.bind_action(i,secret)
+    h.decision(.Failure)
+    h.response_code(500)
+    h.index.publish(.{ tenant: secret, topic: secret, version: secret })
+    assert h.dispatch(2) == 1
+    let publication = false
+    let action = false
+    for j in 1..=h.index.trace.health().seq {
+        let row = h.index.trace.event(j) ?? { assert false; return }
+        assert !pulse_inspect.json_record(row).contains("${secret}")
+        if row.kind == .Publication { publication = true; assert row.detail == 0 }
+        if row.kind == .Action { action = true; assert row.detail == 0 }
+    }
+    assert action && publication
+    for j in 0..h.index.trace.health().detail {
+        let row = h.index.trace.state(j) ?? { assert false; return }
+        assert !pulse_inspect.json_record(row).contains("${secret}")
+    }
+    h.stop_observing()
+    assert h.index.trace.reserved() == 0 && h.index.len() == 1 && h.slots.len() == 1
+}

@@ -129,11 +129,15 @@ def rehearse(sha):
                  "-c","user.email=test@example.invalid","-c","tag.gpgSign=false",*args],
                  cwd=repo).decode().strip()
 
-        git("tag","-a",TAG,sha,"-m","Disposable rehearsal")
-        tag = dict(type=git("cat-file","-t",TAG),object=git("rev-parse",TAG),
-                   name=TAG,commit=git("rev-parse",TAG+"^{commit}"))
+        # Compute a synthetic annotated object ID without writing the object or any ref.
+        require(git("rev-parse","HEAD^{commit}")==sha, "wrong rehearsal commit")
+        body = (f"object {sha}\ntype commit\ntag {TAG}\n"
+                "tagger Rehearsal <test@example.invalid> 1 +0000\n\nDisposable rehearsal\n")
+        oid = subprocess.check_output(["git","hash-object","-t","tag","--stdin"],
+                                      cwd=repo, input=body, text=True).strip()
+        tag = dict(type="tag", object=oid, name=TAG, commit=sha)
         for fmt in ("zip","tar.gz"):
-            git("archive","--prefix=pulse/","--format="+fmt,"-o",str(directory/("source."+fmt)),TAG)
+            git("archive","--prefix=pulse/","--format="+fmt,"-o",str(directory/("source."+fmt)),sha)
         for stage in STAGES:
             data = simulated(directory,stage,identity,tag)
             observations(stage,directory,data,identity,rehearsal=True)

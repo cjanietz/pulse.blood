@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+. ./tests/environment.sh
 export PULSE_BROWSER=chromium
 python3 -B tests/qualification/prerequisites.py check
 .tools/browser/bin/python -B tests/browser_inputs.py test

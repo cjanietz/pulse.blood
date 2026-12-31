@@ -1,0 +1,144 @@
+namespace viewer
+
+struct Viewer {
+    host: str
+    origin: str
+    now: u64
+    access: Access
+    input: pulse_inspect.Input
+    cut: pulse.Checkpoint
+    shell: html_dsl.Html
+    script: str
+    model: str
+    style: str
+}
+
+fn deny(status: u16) -> http.Response { http.Response.text(status,"Inspector request refused") }
+
+fn protect(move response: http.Response) -> http.Response {
+    pulse_http.protect(move response)
+        .with_header("Cross-Origin-Resource-Policy","same-origin")
+        .with_header("Referrer-Policy","no-referrer")
+        .with_header("X-Frame-Options","DENY")
+}
+
+fn permitted(v: Viewer, head: http.RequestHead, rx: [u8]) -> bool {
+    if pulse_http.header(rx,head,"Host") != .Some(v.host.clone()) { return false }
+    let origin = pulse_http.header(rx,head,"Origin") ?? return false
+    (origin == "" && head.method is .Get) || origin == v.origin
+}
+
+fn route(mut v: Viewer, req: http.WireRequest, rx: [u8]) -> http.Response {
+    let path = http.path(rx,req.head)
+    if http.query_text(rx,req.head) != "" { return deny(400) }
+    if req.head.method is .Get {
+        if path == "/" { return pulse_http.response(200,v.shell.clone()) }
+        if path == "/model.js" { return http.Response.text(200,v.model.clone()).with_content_type("application/javascript") }
+        if path == "/inspector.js" { return http.Response.text(200,v.script.clone()).with_content_type("application/javascript") }
+        if path == "/inspector.css" { return http.Response.text(200,v.style.clone()).with_content_type("text/css") }
+        return deny(404)
+    }
+    if !(req.head.method is .Post) { return deny(405) }
+    if pulse_http.header(rx,req.head,"Content-Type") != .Some("text/plain") { return deny(415) }
+    let start = req.body.off.to_u64()
+    let body = http.text(rx,start,start+req.body.len.to_u64()) ?? return deny(400)
+    if path == "/access" {
+        return match v.access.exchange(body,v.now) {
+            .Err(status) => deny(status)
+            .Ok(token) => http.Response.text(200,token.clone())
+        }
+    }
+    let auth = pulse_http.header(rx,req.head,"Authorization") ?? return deny(401)
+    let id = v.access.authenticate(auth,v.now) ?? return deny(401)
+    if path == "/leave" {
+        let _gone = try v.access.viewers.swap_remove(id)
+        return http.Response.text(204,"")
+    }
+    if path == "/read" { return read(mut v,id,body) }
+    if path == "/rules" { return settings(mut v.access.viewers[id].monitor,v.input.source.current,body) }
+    if path == "/findings" {
+        let before = number(body) ?? return deny(400)
+        let text = findings(v.access.viewers[id].monitor,before)
+        return http.Response.text(200,move text).with_content_type("application/json")
+    }
+    deny(404)
+}
+
+impl http.Handler for Viewer {
+    fn check_head(mut v: Self, head: http.RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool {
+        if permitted(v,head,rx) { return true }
+        http.write_response(mut tx,protect(deny(403)),date,true,.Full)
+        false
+    }
+
+    fn handle(mut v: Self, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        http.write_response(mut tx,protect(route(mut v,req,rx)),date,close,.Full)
+    }
+}
+
+fn listen(fd: std.os.Fd, move input: pulse_inspect.Input)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Fs }
+    fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    let page = shell() ?? return
+    let script = std.sys.Fs.read_text("inspector.js")?
+    let model = std.sys.Fs.read_text("model.js")?
+    let style = std.sys.Fs.read_text("inspector.css")?
+    let listener = http.listen_on(0x7f000001,0)?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener,true)?
+    let port = std.sys.Net.local_port(listener)?
+    let host = "127.0.0.1:${port}"
+    let origin = "http://${host}"
+    let raw = listener.borrow().raw_fd()
+    let transport = http.SocketTransport { listener: raw }
+    let r = http.Reactor.open(.{ max_requests: 1, max_body: 512, max_chunked_wire: 2048,
+        idle_ms: 5000, write_ms: 1500, linger_ms: 200, linger_max_bytes: 4096 }, raw, 12)?
+    defer r.close_sockets(transport)
+    let clock = http.DateCache.new()
+    let start = clock.now().ms
+    let access = issue(start)?
+    if access.reference.reserved() > 196608 { return }
+    access.update(input.source.current)
+    let codes = ""
+    for invite in access.codes { codes = "${codes} ${invite.code}" }
+    std.sys.Stdio.write_out(std.bytes.of_str("${origin}/\n${codes}\n"))?
+    codes = ""
+    let v = Viewer { host: move host, origin: move origin, now: start, access: move access, input: move input,
+        cut: pulse.Checkpoint.new(), shell: move page, script: move script, model: move model, style: move style }
+    while !r.is_drained() {
+        r.wait_capped(clock.now().ms,10)?
+        let now = clock.now()
+        v.now = now.ms
+        if !v.input.poll(fd,now.ms) { return }
+        v.access.expire(now.ms)
+        v.access.update(v.input.source.current)
+        r.dispatch_with_sockets(transport,mut v,now)?
+    }
+}
+
+fn paired(fd: std.os.Fd, run: u64) -> Option<pulse_inspect.Input> needs { std.sys.Net, std.sys.Clock } {
+    if (try std.sys.Net.set_nonblocking(fd,true)) is .Err(_) { return .None }
+    let input = pulse_inspect.Input.new(run) ?? return .None
+    for _i in 0..500 {
+        if !input.poll(fd,std.sys.Clock.now()/1000000) { return .None }
+        if input.source.ready() { return .Some(move input) }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    .None
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Fs }
+    fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    std.sys.Process.ignore_sigpipe()
+    let run = std.num.parse_u64(std.sys.Env.var("PULSE_INSPECT_RUN") ?? "") ?? 0
+    if run == 0 || (std.sys.Env.var("PULSE_INSPECT") ?? "") != "development" ||
+        (std.sys.Env.var("PULSE_MODE") ?? "") != "demo" ||
+        (std.sys.Env.var("PULSE_PROXY") ?? "") != "" || (std.sys.Env.var("PULSE_ORIGIN") ?? "") != "" {
+        std.sys.Process.exit(2)
+        return
+    }
+    let fd = std.os.from_raw(0i32)
+    defer std.sys.Net.close_quiet(move fd)
+    let input = paired(fd,run) ?? { std.sys.Process.exit(2); return }
+    listen(fd,move input)?
+}

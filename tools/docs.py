@@ -11,6 +11,8 @@ sys.path.insert(0,str(ROOT/"tests/qualification"))
 from runner import CATALOG, ROUTINE
 sys.path.insert(0,str(ROOT/"tests/http"))
 from engine import VERSIONS
+from dependencies import verify_inputs
+from runtime import BANNER, PAIR, VERSION, VINTAGE
 
 REPO = "https://github.com/cjanietz/pulse.blood"
 DESTINATIONS = {"remote": [REPO, REPO+"/security/advisories/new"],
@@ -66,7 +68,7 @@ def blocks(documents,manifest):
         ids.add(key)
         require(lesson["inputs"] and all((ROOT/p).is_file() for p in lesson["inputs"]),key)
         require(lesson["checks"] and set(lesson["checks"])<=set(ROUTINE),key)
-    require(ids==set("install fragment action validation live board edit durable external archive migration".split()),"lesson coverage")
+    require(ids==set("install fragment action validation live board edit durable external archive migration inspector".split()),"lesson coverage")
     require(manifest["commands"]=={key:[command for command,_ in steps] for key,steps in CATALOG.items()},"command drift")
 
 
@@ -92,7 +94,13 @@ def support(documents,data):
         require(field in text,name)
     require(data["protocol"]==data["build"]==1 and data["schema"]==2,name)
     require(data["store"] in (ROOT/"docs/development.md").read_text(),name)
-    require(data["compiler"] in (ROOT/"tests/toolchain.sh").read_text(),name)
+    require(data["compiler"]==VERSION and data["store"]==VINTAGE[:8] and data["store_vintage"]==VINTAGE,name)
+    require(data["binary_sha256"]==PAIR["blood"] and data["store_sha256"]==PAIR["std-store/sysroot.k2"],name)
+    require(BANNER in documents["docs/development.md"] and "sh tests/toolchain.sh" in documents["docs/development.md"],name)
+    require(data["renderer_version"]=="2.0.0" and "html_dsl "+data["renderer_version"] in text,name)
+    require(data["renderer"] in documents["docs/installation.md"],name)
+    require(data["blood_revision"]=="427981f4d5a53da52eaa1f70b75170bd23c2de46",name)
+    verify_inputs()
     require(data["reference_adapter"]=={"name":"pulse_sqlite","version":"0.1.0","scope":"single-host"},name)
     require(data["version"]=="1.0.0" and data["platform"]=="macOS arm64",name)
     for pkg in ("pulse","pulse_http"):
@@ -105,6 +113,9 @@ def support(documents,data):
     for folder in (".","tests/http","tests/storage"):
         lock = (ROOT/folder/"package.lock").read_text()
         require(lock.count(data["renderer"])==1 and lock.count('name: "html_dsl"')==1,name)
+        require(lock.count(data["renderer_hash"])==1,name)
+        path = (ROOT/folder/"package.lock").relative_to(ROOT).as_posix()
+        require(data["locks"].get(path)==hashlib.sha256((ROOT/path).read_bytes()).hexdigest(),name)
     assets(documents,json.loads((ROOT/data["assets"]).read_text()))
 
 
@@ -130,6 +141,9 @@ def controls(docs,manifest,data):
     reject(lambda:support(docs,dict(data,evidence={})))
     reject(lambda:support(docs,dict(data,manual=dict(ime="pass",speech="unverified"))))
     reject(lambda:support(docs,dict(data,platform="Linux")))
+    for key in ("store_vintage","compiler","blood_revision","renderer_version","renderer_hash","binary_sha256","store_sha256"):
+        reject(lambda:support(docs,{**data,key:"stale"}))
+    reject(lambda:support(docs,dict(data,locks={})))
     reject(lambda:support(docs,dict(data,inventory=dict(data["inventory"],pulse="changed"))))
     reject(lambda:assets(docs,{"pulse.js":"changed","pulse.css":"changed"}))
     require("https://example.invalid/broken" not in DEFER,"external deferral")

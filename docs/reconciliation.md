@@ -1,6 +1,6 @@
 # Two processes on one machine
 
-Use Blood 0.0.20, a single local SQLite file and its WAL, one signing
+Use [Blood 0.0.25](development.md#select-blood-0025), a single local SQLite file and its WAL, one signing
 key and one public origin. This example tests two loopback processes,
 a third independent writer and Chromium on macOS arm64. It assumes
 local file locking and a common system clock. It does not cover network

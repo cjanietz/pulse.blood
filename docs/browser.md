@@ -2,8 +2,10 @@
 
 ## Run the two pages
 
-Use the [HTTP workspace](http.md) and its prepared packages. From the
-checkout root run the following commands with Blood 0.0.20 and Clang 16+.
+Use the [HTTP workspace](http.md) and its prepared packages. Select
+[Blood 0.0.25 and Clang 16+](development.md#select-blood-0025). Keep the
+same private browser cache for preparation and verification. From the
+checkout root run the following commands.
 
 ```sh
 sh tests/http.sh fetch

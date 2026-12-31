@@ -2,9 +2,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
+. ./tests/environment.sh
 case "${1:-}" in
     live|cluster|production|load|performance) .tools/browser/bin/python -B tests/browser_inputs.py test ;;
-    build|serve|test|policy|reader|worker|schema|faults|lock|grants|fetch|all) ;;
+    build|serve|test|policy|reader|worker|schema|faults|grants|fetch|lock|replay|all) ;;
     *) echo "Select a storage suite" >&2; exit 2 ;;
 esac
 if [ "${1:-}" = all ]; then
@@ -12,8 +13,7 @@ if [ "${1:-}" = all ]; then
 fi
 umask 077
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-trap 'exit 1' HUP INT TERM
+pulse_scratch
 mkdir "$work/pulse" "$work/pulse_http" "$work/pulse_sqlite" "$work/client"
 cp ./*.blood "$work/pulse/"
 cp http/*.blood "$work/pulse_http/"
@@ -21,22 +21,16 @@ cp sqlite/*.blood "$work/pulse_sqlite/"
 cp tests/storage/package.blood.example "$work/client/package.blood"
 cp tests/storage/workspace.blood.example "$work/workspace.blood"
 lock=$root/tests/storage/package.lock
+pulse_graph "$lock"
 cd "$work"
-if [ "$1" = lock ]; then
-    blood pkg lock --offline
-    cp package.lock "$lock"
-    exit
-fi
 cp "$lock" .
 if [ "$1" = fetch ]; then
-    blood pkg fetch
-    cmp package.lock "$lock"
+    pulse_fetch
+    pulse_replay "$lock"
     exit
 fi
-export GIT_ALLOW_PROTOCOL=file BLOOD_NO_VERDICT_CACHE=1
-blood pkg fetch --offline
-blood pkg lock --offline
-cmp package.lock "$lock"
+pulse_replay "$lock"
+case "$1" in lock|replay) exit ;; esac
 if [ "$1" = grants ]; then
     sed 's/\.Fs, //' "$root/sqlite/package.blood" >pulse_sqlite/package.blood
     if blood pkg lock --offline >log 2>&1; then exit 1; fi
@@ -52,7 +46,7 @@ case "$1" in
             exit
         fi
         if [ "$1" = load ]; then
-            blood build --release client.main -o "$work/server"
+            blood build --frozen --release client.main -o "$work/server"
             "$root/.tools/browser/bin/python" -B "$root/tests/qualification/load.py"
             exit
         fi
@@ -60,12 +54,12 @@ case "$1" in
             mv client/server.blood saved
             mv client/operations.blood ops
             cp "$root/tests/storage/command.blood.example" client/main.blood
-            blood build client.main -o "$work/command"
+            blood build --frozen client.main -o "$work/command"
             rm client/main.blood
             mv saved client/server.blood
             mv ops client/operations.blood
             python3 -B "$root/tests/storage/barriers.py"
-            blood build client.main -o "$work/server"
+            blood build --frozen client.main -o "$work/server"
             "$root/.tools/browser/bin/python" -B "$root/tests/storage/$1.py"
             exit
         fi
@@ -73,7 +67,7 @@ case "$1" in
             sed 's/batch.region(2, 16384)/batch.region(2, if query.q == "Los" \&\& board.version == 6 { 1u64 } else { 16384u64 })/' client/views.blood >views
             mv views client/views.blood
         fi
-        blood build client.main -o "$work/server"
+        blood build --frozen client.main -o "$work/server"
         if [ "$1" = serve ] || [ "$1" = build ]; then
             case "${PULSE_DIR:-}" in /*) ;; *) echo 'Set PULSE_DIR to an absolute private directory' >&2; exit 2 ;; esac
             mkdir -p "$PULSE_DIR"
@@ -100,19 +94,19 @@ if [ "$1" = faults ]; then
     rm -f client/server.blood client/operations.blood client/main.blood
     cp "$root/tests/storage/command.blood.example" client/main.blood
     python3 -B "$root/tests/storage/instrument.py"
-    blood build client.main -o "$work/command"
+    blood build --frozen client.main -o "$work/command"
     python3 -B "$root/tests/storage/faults.py"
     exit
 fi
 if [ "$1" = worker ]; then
     cp "$root/tests/storage/worker.blood.example" client/main.blood
-    blood build client.main -o "$work/server"
+    blood build --frozen client.main -o "$work/server"
     python3 -B "$root/tests/storage/worker.py"
     exit
 fi
 if [ "$1" = schema ]; then
     cp "$root/tests/storage/open.blood.example" client/main.blood
-    blood build client.main -o "$work/open"
+    blood build --frozen client.main -o "$work/open"
     python3 -B "$root/tests/storage/schema.py"
     exit
 fi

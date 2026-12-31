@@ -1,0 +1,90 @@
+namespace client
+
+fn last_seen(t: pulse.Trace, kind: pulse.ObservationKind) -> pulse.Observation {
+    let n = t.health().seq
+    while n > 0 {
+        let f = t.event(n) ?? break
+        if f.kind == kind { return f }
+        n -= 1
+    }
+    assert false
+    pulse.Observation { kind: .Loss }
+}
+
+fn escaped(mut b: pulse.Batch<u64>, move _ctx: pulse_http.Context) {
+    b.region(1, 2000) { v => v.render { h => h.p("escape\n\n&") } }
+}
+
+test "transport evidence" {
+    let h = pulse_http.Hub.new(pulse.Pages.new(1,500,50))
+    assert h.index.observe(43)
+    let i = h.open(who(),0,"/private","secret",[1]) ?? 99
+    let m = h.slots[i].mount
+    let id = http.ConnId { slot: 1, gen: 1 }
+    assert h.join(i,id,1)
+    let events = h.frames(i,1,{ _ => true },{ _ => 1 },escaped) ?? []
+    assert events.len() == 2
+    let encoded = last_seen(h.index.trace,.Encoded)
+    let installed = last_seen(h.index.trace,.Installed)
+    assert installed.limit < encoded.value && encoded.value == events[0].data.len
+    assert encoded.code == 1 && encoded.refresh == installed.refresh
+    h.handoff(i,id,1,.Some(.Sent),.Some(0))
+    h.handoff(i,id,2,.Some(.Sent),.Some(0))
+    assert last_seen(h.index.trace,.Sync).code == 1
+    let outcomes: Vec<Option<http.SsePush>> = [.Some(.Sent), .Some(.Queued), .Some(.Overflow), .Some(.Closed), .Some(.Stale), .None]
+    for j in 0..outcomes.len() {
+        h.private_refresh(0,1)
+        assert (h.frames(i,2,{ _ => true },{ _ => 1 },escaped) ?? []).len() == 1
+        let revoked = j == 5
+        let q = if j == 1 { 4000u64 } else { 0u64 }
+        let ready = last_seen(h.index.trace,.Installed)
+        h.handoff(i,id,j+3,outcomes[j],.Some(q))
+        let sent = last_seen(h.index.trace,.Push)
+        assert sent.code == j+1 && sent.refresh == ready.refresh && sent.detail == 1
+        assert sent.value == q && sent.limit == 65536
+        if revoked { assert sent.code == 6 && sent.seq > ready.seq }
+    }
+    h.begin_action(true)
+    h.bind_action(i,2)
+    h.decision(.Validation)
+    let r = pulse.Outcome<u64> { status: .Validation }
+    assert h.complete(i,r,"private","/private",[],.Some(1)) is .Some(_)
+    h.response_code(422)
+    let ack = last_seen(h.index.trace,.Ack)
+    let result = last_seen(h.index.trace,.Decision)
+    assert ack.code == 1 && ack.action == result.action && ack.page == h.index.references(m).page
+    assert (h.frames(i,3,{ _ => true },{ _ => 1 },escaped) ?? []).len() == 2
+    h.handoff(i,id,9,.Some(.Queued),.Some(801))
+    let feedback = last_seen(h.index.trace,.Push)
+    assert feedback.code == 2 && feedback.detail == 3 && feedback.action == ack.action
+    h.closed_with(id,4,.WriteTimeout)
+    assert last_seen(h.index.trace,.Detached).code == 3
+    assert h.index.trace.event(feedback.seq) == .Some(feedback)
+    assert last_seen(h.index.trace,.Push).code == 7
+    let next = http.ConnId { slot: 1, gen: 2 }
+    assert h.join(i,next,5)
+    h.begin_action(true)
+    h.bind_action(i,3)
+    h.decision(.Committed)
+    assert h.complete(i,.{ status: .Committed },"private","/private",[]) is .Some(_)
+    h.response_code(204)
+    h.closed(next,6)
+    let aborted = last_seen(h.index.trace,.Push)
+    assert aborted.code == 7 && aborted.detail == 3 && aborted.action == last_seen(h.index.trace,.Decision).action
+    assert last_seen(h.index.trace,.Decision).code == 1
+}
+
+test "encoded rejection" {
+    let h = pulse_http.Hub.new(pulse.Pages.new(1,50,5))
+    assert h.index.observe(22)
+    let i = h.open(who(),0,"/private","secret",[1]) ?? 99
+    assert h.join(i,.{ slot: 1, gen: 1 },1)
+    let text = ""
+    for _i in 0..26000 { text.push("\n") }
+    assert h.delivery(i,2,{ _ => true },{ _ => 1 }) { b, move _ctx =>
+        b.region(1, 48000) { v => v.render { writer => writer.p(text) } }
+    } is .None
+    let size = last_seen(h.index.trace,.Encoded)
+    assert size.code == 2 && size.value > 49152 && last_seen(h.index.trace,.Installed).limit < 49152
+    assert last_seen(h.index.trace,.Sync).code == 2 && h.slots[i].stream is .None
+}

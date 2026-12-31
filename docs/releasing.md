@@ -12,7 +12,9 @@ after publication. These are the only deferred links.
 Pulse 1.0.0 · MIT · full commit [revision]
 
 Build server-driven Blood applications with checked HTML, native forms,
-typed actions and live regions. Use Blood 0.0.20 with its matching store.
+typed actions and live regions. For this migration use [Blood 0.0.25](development.md#select-blood-0025)
+with store e480e909 and the locked html_dsl 2.0.0. The previously published
+1.0.0 tag predates this toolchain. These instructions do not replace that tag.
 Install with `blood pkg add https://github.com/cjanietz/pulse.blood.git --name=pulse --rev=[revision]`
 and `blood pkg lock`. Use matching HTTP sources and build 1 assets with
 protocol 1. SQLite 0.1.0 remains an optional single-host reference.
@@ -42,9 +44,10 @@ before unpacking either. Both must match the Git file names and bytes.
 ## Local, remote and released decisions
 
 Complete [candidate readiness](readiness.md) first. Run
-`python3 -B tests/release.py rehearse "$revision"` to test an isolated
-annotated tag, both archives and simulated hosted evidence. This command
-writes only in a temporary directory. The verification commands never
+`python3 -B tests/release.py rehearse "$revision"` to test a synthetic
+annotated tag identity, both archives and simulated hosted evidence. This
+command computes the identity without creating a tag or updating any ref.
+It writes only in a temporary directory. The verification commands never
 publish or grant permission.
 
 Use the same full clone and ignored `build/qualification/release/` for all

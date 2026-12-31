@@ -1,0 +1,66 @@
+namespace client
+
+@derive(Copy, Eq)
+enum Watch { Board(u64), Seat(u64) }
+
+fn listing(mut b: pulse.Batch<Watch>, move ctx: pulse_http.Context) {
+    b.region(1, 200) { v =>
+        if ctx.scope.route == 9 { v.watch(.Seat(7)) }
+        else { v.watch(.Board(ctx.scope.route)) }
+    }
+}
+
+test "independent audience" {
+    for budget in [1u64, 32u64] {
+        let h = pulse_http.typed_hub<Watch>(pulse.Pages.new(6,50,5))
+        h.index = pulse.registry<Watch>(.{ pending: budget })
+        assert h.index.observe(100)
+        let origin = who()
+        origin.route = 7
+        let expected: Vec<u64> = []
+        for j in 0..5 {
+            let a = origin
+            if j == 1 { a.session += 1 }
+            if j == 2 { a.tenant += 1 }
+            if j == 3 { a.route = 8 }
+            if j == 4 { a.route = 9 }
+            let i = h.open(a,1,"/hidden","proof",[1]) ?? 99
+            assert h.join(i, .{ slot: j.to_u32(), gen: 1 },1)
+            assert (h.frames(i,1,{ _ => true },{ _ => 1 },listing) ?? []).len() == 2
+            let .Some(s) = h.slots[i].screen.snapshot(h.pages,a,1,1) else { assert false; return }
+            for topic in s.watches {
+                if a.tenant == origin.tenant && topic == Watch.Board(7) {
+                    expected.push(h.index.references(h.slots[i].mount).page)
+                }
+            }
+        }
+        let start = h.index.trace.health().seq+1
+        h.index.committed(origin, .{ status: .Committed, topics: [.Board(7),.Board(7)] })
+        let visited_count = h.dispatch(100)
+        assert expected.len() == 2
+        assert h.index.len() == 5
+        assert h.index.targets(origin,Watch.Board(7)).len() == 2
+        assert h.index.sequence() == 1
+        assert visited_count == expected.len()
+        for i in 0..5 {
+            let out = h.delivery(i,2,{ _ => true },{ _ => 1 },listing)
+            if i == 1 && budget == 1 { assert out is .None; continue }
+            let .Some(events) = out else { assert false; return }
+            assert events.len() == (if i < 2 { 1u64 } else { 0u64 })
+        }
+        let visited = 0u64
+        let overflow = 0u64
+        let selected = 0u64
+        for seq in start..=h.index.trace.health().seq {
+            let f = h.index.trace.event(seq) ?? { assert false; return }
+            if f.kind == .Publication { assert f.value == expected.len() }
+            if !(f.kind is .Visit | .Selected | .Overflow) { continue }
+            assert f.page == expected[0] || f.page == expected[1]
+            if f.kind == .Visit { assert f.page == expected[visited]; visited += 1 }
+            if f.kind == .Overflow { assert f.page == expected[1]; overflow += 1 }
+            if f.kind == .Selected { assert f.code == 4 && f.publication != 0; selected += 1 }
+        }
+        assert visited == expected.len() && selected + overflow == visited
+        assert overflow == (if budget == 1 { 1u64 } else { 0u64 })
+    }
+}

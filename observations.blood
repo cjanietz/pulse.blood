@@ -1,0 +1,433 @@
+namespace pulse
+
+// Only fixed codes, temporary references and measured quantities can cross
+// this boundary. In particular there is no string, model or topic payload.
+@derive(Copy, Eq)
+pub enum ObservationKind {
+    Page
+    Attached
+    Detached
+    Retired
+    Watch
+    Unwatch
+    Action
+    Decision
+    Response
+    Publication
+    Visit
+    Selected
+    Attempt
+    Rendered
+    Installed
+    Encoded
+    Push
+    Queue
+    Sync
+    Feed
+    Batch
+    Overflow
+    Failed
+    Loss
+    Health
+    Private
+    Invalidated
+    Ack
+    Discarded
+}
+
+@derive(Copy, Eq)
+pub struct Observation {
+    kind: ObservationKind
+    run: u64 = 0
+    seq: u64 = 0
+    ns: u64 = 0
+    page: u64 = 0
+    connection: u64 = 0
+    root: u64 = 0
+    topic: u64 = 0
+    action: u64 = 0
+    publication: u64 = 0
+    refresh: u64 = 0
+    code: u64 = 0
+    value: u64 = 0
+    limit: u64 = 0
+    detail: u64 = 0
+}
+
+pub struct Trace {
+    priv run: u64 = 0
+    priv serial: u64 = 0
+    priv dropped: u64 = 0
+    priv truncated: bool = false
+    priv omitted: u64 = 0
+    priv high: u64 = 0
+    priv ns: u64 = 0
+    priv start: u64 = 0
+    priv turn: u64 = 0
+    priv ring: Vec<Observation> = []
+    priv live: Vec<Observation> = []
+    priv limits: TraceLimits = .{}
+    priv slots: u64 = 0
+}
+
+pub fn Trace.active(t: Trace) -> bool { t.run != 0 }
+pub fn Trace.identity(t: Trace) -> u64 { t.run }
+
+// A run has one allocator for *all* lifetimes. Zero means unavailable.
+pub fn Trace.allocate(mut t: Trace) -> u64 {
+    if !t.active() { return 0 }
+    if t.serial == std.u64.MAX { t.missing(); return 0 }
+    t.serial += 1
+    t.serial
+}
+
+fn Trace.missing(mut t: Trace) {
+    if t.dropped < std.u64.MAX { t.dropped += 1 }
+    t.truncated = true
+}
+
+@derive(Copy, Eq)
+pub struct References {
+    page: u64 = 0
+    connection: u64 = 0
+    root: u64 = 0
+    label: u64 = 0
+}
+
+// This lookup belongs to the registry, like Membership. It only routes
+// existing targets. Neither the target nor its key is part of Trace.
+struct Owner {
+    target: Target
+    refs: References
+    joined: bool = false
+    synchronized: bool = false
+    causes: [Cause; 8] = [Cause {}; 8]
+    count: u64 = 0
+    skipped: u64 = 0
+    refresh: u64 = 0
+}
+
+pub fn Registry.observe<T: Copy + Eq>(mut r: Registry<T>, run: u64, limits: TraceLimits = .{}) -> bool {
+    if run == 0 || r.trace.active() || r.count > 0 { return false }
+    if std.mem.size_of<Owner>() * 1024 + std.mem.size_of<ObservedBucket>() * 256 +
+        std.mem.size_of<Coverage>() * 2048 > 458752 { return false }
+    let trace = Trace.open(run, limits) ?? return false
+    r.trace = move trace
+    r.owners = Vec.with_capacity<Owner>(1024)
+    r.observed = Vec.with_capacity<ObservedBucket>(256)
+    r.covered = Vec.with_capacity<Coverage>(2048)
+    true
+}
+
+// A closed diagnostic channel must not change the actual watch index.
+pub fn Registry.stop_observing<T: Copy + Eq>(mut r: Registry<T>) {
+    r.trace = Trace {}
+    r.owners = []
+    r.observed = []
+    r.covered = []
+}
+
+fn owner_index<T: Copy + Eq>(r: Registry<T>, page: Mount, key: Option<u64>) -> Option<u64> {
+    for i in 0..r.owners.len() {
+        let o = r.owners[i]
+        if o.target.mount != page { continue }
+        if key is .Some(k) {
+            if o.refs.root != 0 && o.target.key == k { return .Some(i) }
+        } else if o.refs.root == 0 { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Registry.references<T: Copy + Eq>(r: Registry<T>, page: Mount, key: Option<u64> = .None) -> References {
+    let i = owner_index(r, page, key) ?? return References {}
+    r.owners[i].refs
+}
+
+pub fn Registry.track<T: Copy + Eq>(mut r: Registry<T>, page: Mount, keys: [u64]) -> u64 {
+    if !r.trace.active() { return 0 }
+    if owner_index(r, page, .None) is .Some(_) { return r.references(page).page }
+    if keys.len() >= 1024 - r.owners.len() { r.trace.missing(); return 0 }
+    let id = r.trace.allocate()
+    r.owners.push(.{ target: .{ mount: page, key: 0 }, refs: .{ page: id } })
+    for key in keys {
+        let root = r.trace.allocate()
+        r.owners.push(.{ target: .{ mount: page, key }, refs: .{ page: id, root } })
+    }
+    id
+}
+
+pub fn Registry.label_root<T: Copy + Eq>(mut r: Registry<T>, page: Mount, key: u64, label: u64) {
+    let i = owner_index(r, page, .Some(key)) ?? return
+    r.owners[i].refs.label = if label <= 7 { label } else { 0 }
+}
+
+pub fn Registry.connect_trace<T: Copy + Eq>(mut r: Registry<T>, page: Mount) -> References {
+    let i = owner_index(r, page, .None) ?? return References {}
+    let connection = r.trace.allocate()
+    r.owners[i].joined = true
+    r.owners[i].synchronized = false
+    for j in i..r.owners.len() {
+        if r.owners[j].target.mount != page { break }
+        r.owners[j].refs.connection = connection
+    }
+    r.owners[i].refs
+}
+
+pub fn Registry.trace_join<T: Copy + Eq>(mut r: Registry<T>, page: Mount) {
+    let i = owner_index(r, page, .None) ?? return
+    let repeat = r.owners[i].joined
+    let refs = r.connect_trace(page)
+    r.trace.record(.{ kind: .Attached, page: refs.page, connection: refs.connection,
+        code: if repeat { 1 } else { 0 } })
+}
+
+pub fn Registry.synchronized<T: Copy + Eq>(mut r: Registry<T>, page: Mount) {
+    let i = owner_index(r, page, .None) ?? return
+    let refs = r.owners[i].refs
+    if refs.connection == 0 || r.owners[i].synchronized { return }
+    r.owners[i].synchronized = true
+    r.trace.record(.{ kind: .Sync, page: refs.page, connection: refs.connection, code: 1 })
+}
+
+pub fn Registry.trace_close<T: Copy + Eq>(mut r: Registry<T>, page: Mount, reason: u64) {
+    let i = owner_index(r, page, .None) ?? return
+    let refs = r.owners[i].refs
+    if refs.connection == 0 { return }
+    if !r.owners[i].synchronized {
+        r.trace.record(.{ kind: .Sync, page: refs.page, connection: refs.connection, code: 2 })
+    }
+    r.trace.record(.{ kind: .Detached, page: refs.page, connection: refs.connection, code: reason })
+    for j in i..r.owners.len() {
+        if r.owners[j].target.mount != page { break }
+        r.owners[j].refs.connection = 0
+    }
+}
+
+pub fn Registry.forget<T: Copy + Eq>(mut r: Registry<T>, page: Mount) {
+    let i = r.owners.len()
+    while i > 0 {
+        i -= 1
+        if r.owners[i].target.mount == page { let _owner = try r.owners.remove(i) }
+    }
+}
+
+// The record pools share the budget with one immutable state transfer.
+// Reserve 512 KiB for owner indexes and 1.5 MiB for bounded I/O, viewers,
+// rule windows, metadata and alignment before admitting any observations.
+@derive(Copy)
+pub struct TraceLimits {
+    history: u64 = 4096
+    live: u64 = 4096
+    bytes: u64 = 4194304
+    causes: u64 = 8
+    per_turn: u64 = 4096
+}
+
+pub fn Trace.open(run: u64, limits: TraceLimits = .{}) -> Option<Trace> {
+    let size = std.mem.size_of<Observation>()
+    if run == 0 || size > 128 || limits.bytes > 4194304 ||
+        limits.history == 0 || limits.history > 4096 || limits.live == 0 || limits.live > 4096 ||
+        limits.causes == 0 || limits.causes > 8 || limits.per_turn == 0 || limits.per_turn > 4096 { return .None }
+    let fixed = 2097152 + limits.live * 2 * size
+    if limits.bytes < fixed + size { return .None }
+    let slots = std.num.min<u64>(limits.history, (limits.bytes - fixed) / size)
+    let t = Trace { run, limits, slots, ring: Vec.with_capacity<Observation>(slots),
+        live: Vec.with_capacity<Observation>(limits.live) }
+    if t.reserved() > limits.bytes { return .None }
+    .Some(move t)
+}
+
+pub fn Trace.reserved(t: Trace) -> u64 {
+    if !t.active() { return 0 }
+    2097152 + std.mem.size_of<Observation>() * (t.ring.cap() + 2 * t.live.cap())
+}
+
+pub fn Trace.begin_turn(mut t: Trace, ns: u64) {
+    t.turn = 0
+    t.timestamp(ns)
+}
+
+pub fn Trace.timestamp(mut t: Trace, ns: u64) {
+    if ns >= t.ns { t.ns = ns }
+}
+
+pub fn Trace.health(t: Trace) -> Observation {
+    Observation { kind: .Health, run: t.run, seq: t.high, ns: t.ns,
+        code: if t.truncated { 1 } else { 0 }, value: t.dropped, limit: t.omitted, detail: t.live.len() }
+}
+
+pub fn Trace.floor(t: Trace) -> u64 {
+    if t.ring.len() == 0 { return if t.high == std.u64.MAX { t.high } else { t.high + 1 } }
+    t.ring[t.start].seq
+}
+
+pub fn Trace.event(t: Trace, seq: u64) -> Option<Observation> {
+    let first = t.floor()
+    if seq < first || seq > t.high || t.ring.len() == 0 { return .None }
+    let pos = (t.start + (seq - first)) % t.ring.len()
+    if t.ring[pos].seq != seq { return .None }
+    .Some(t.ring[pos])
+}
+
+pub fn Trace.state(t: Trace, i: u64) -> Option<Observation> {
+    if i >= t.live.len() { return .None }
+    .Some(t.live[i])
+}
+
+pub fn Trace.omit(mut t: Trace, count: u64) {
+    t.omitted += std.num.min<u64>(count, std.u64.MAX - t.omitted)
+}
+
+pub fn Trace.lost(mut t: Trace) {
+    if t.active() && t.dropped < std.u64.MAX { t.dropped += 1 }
+}
+
+fn state_row(kind: ObservationKind) -> bool {
+    kind is .Page | .Attached | .Watch | .Installed | .Rendered | .Failed | .Push | .Queue | .Feed | .Encoded
+}
+
+fn forget_row(old: Observation, e: Observation) -> bool {
+    if old.page != e.page { return false }
+    match e.kind {
+        .Retired => true
+        .Detached => old.connection == e.connection && (old.kind is .Attached | .Watch | .Queue)
+        .Unwatch => old.kind == .Watch && old.root == e.root && old.topic == e.topic && old.connection == e.connection
+        .Installed => old.kind == .Failed && old.root == e.root
+        _ => false
+    }
+}
+
+fn same_row(old: Observation, e: Observation) -> bool {
+    if old.page != e.page || old.kind != e.kind || old.root != e.root { return false }
+    if e.kind == .Watch { return old.topic == e.topic && old.connection == e.connection }
+    true
+}
+
+fn Trace.project(mut t: Trace, e: Observation) {
+    if e.kind is .Retired | .Detached | .Unwatch | .Installed {
+        let i = t.live.len()
+        while i > 0 {
+            i -= 1
+            if forget_row(t.live[i], e) { let _gone = try t.live.swap_remove(i) }
+        }
+    }
+    if !state_row(e.kind) || (e.kind == .Push && e.root == 0) { return }
+    for i in 0..t.live.len() {
+        if same_row(t.live[i], e) { t.live[i] = e; return }
+    }
+    if t.live.len() >= t.limits.live { t.missing(); return }
+    t.live.push(e)
+}
+
+// Complete state transitions even when history/export cannot keep up.
+// Lost sequences form a hard boundary, never a silently compacted trace.
+fn Trace.append(mut t: Trace, e: Observation) {
+    t.high = e.seq
+    t.ns = e.ns
+    t.project(e)
+    if t.turn >= t.limits.per_turn {
+        t.ring.clear()
+        t.start = 0
+        if t.dropped < std.u64.MAX { t.dropped += 1 }
+        return
+    }
+    t.turn += 1
+    if t.ring.len() < t.slots {
+        t.ring.push(e)
+    } else {
+        if t.slots < t.limits.history && t.dropped < std.u64.MAX { t.dropped += 1 }
+        t.ring[t.start] = e
+        t.start = (t.start + 1) % t.slots
+    }
+}
+
+pub fn Trace.record(mut t: Trace, fact: Observation) {
+    if !t.active() { return }
+    if t.high == std.u64.MAX { t.missing(); return }
+    let e = fact
+    e.run = t.run
+    e.seq = t.high + 1
+    e.ns = t.ns
+    t.append(e)
+}
+
+// A single immutable cut. The sender and receiver each reserve this once.
+pub struct Checkpoint {
+    priv header: Observation = .{ kind: .Health }
+    priv rows: Vec<Observation> = []
+}
+
+pub fn Checkpoint.new() -> Checkpoint {
+    Checkpoint { rows: Vec.with_capacity<Observation>(4096) }
+}
+
+pub fn Checkpoint.header(c: Checkpoint) -> Observation { c.header }
+
+pub fn Checkpoint.row(c: Checkpoint, i: u64) -> Option<Observation> {
+    if i >= c.rows.len() { return .None }
+    .Some(c.rows[i])
+}
+
+pub fn Checkpoint.cut(mut c: Checkpoint, t: Trace, lost: u64 = 0) {
+    c.header = t.health()
+    c.header.value += std.num.min<u64>(std.u64.MAX - c.header.value, lost)
+    c.rows.clear()
+    for row in t.live { c.rows.push(row) }
+}
+
+pub fn Checkpoint.begin(mut c: Checkpoint, header: Observation) -> bool {
+    if header.kind != .Health || header.run == 0 || header.detail > 4096 ||
+        header.detail > header.seq || header.detail > c.rows.cap() { return false }
+    c.header = header
+    c.rows.clear()
+    true
+}
+
+pub fn Checkpoint.accept(mut c: Checkpoint, e: Observation) -> bool {
+    if e.run != c.header.run || e.seq == 0 || e.seq > c.header.seq ||
+        e.ns > c.header.ns || !state_row(e.kind) || c.rows.len() >= c.header.detail { return false }
+    for old in c.rows {
+        if old.seq == e.seq || same_row(old, e) { return false }
+    }
+    c.rows.push(e)
+    true
+}
+
+pub fn Trace.restore(mut t: Trace, mut c: Checkpoint, end: Observation) -> bool {
+    if end != c.header || end.detail != c.rows.len() || end.run == 0 || end.detail > t.limits.live { return false }
+    if c.rows.cap() != t.live.cap() { return false }
+    std.mem.swap(mut t.live, mut c.rows)
+    c.rows.clear()
+    t.run = end.run
+    t.high = end.seq
+    t.ns = end.ns
+    t.truncated = end.code == 1
+    t.dropped = end.value
+    t.omitted = end.limit
+    t.ring.clear()
+    t.start = 0
+    t.turn = 0
+    true
+}
+
+pub fn Trace.replay(mut t: Trace, e: Observation) -> bool {
+    if !t.active() || e.run != t.run || e.ns < t.ns || e.kind == .Health ||
+        t.high == std.u64.MAX || e.seq != t.high + 1 { return false }
+    t.turn = 0
+    t.append(e)
+    true
+}
+
+pub fn Trace.heartbeat(mut t: Trace, h: Observation) -> bool {
+    if h.kind != .Health || h.run != t.run || h.seq != t.high || h.ns < t.ns ||
+        h.detail != t.live.len() || h.value < t.dropped || h.limit < t.omitted { return false }
+    t.ns = h.ns
+    t.dropped = h.value
+    t.omitted = h.limit
+    t.truncated = h.code == 1
+    true
+}
+
+pub fn Trace.contiguous(t: Trace, run: u64, after: u64) -> bool {
+    t.active() && t.run == run && after <= t.high && (after == t.high || after + 1 >= t.floor())
+}

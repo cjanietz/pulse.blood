@@ -12,7 +12,7 @@ for page in seat task; do
 done
 reject() {
     printf 'namespace client\ntest "invalid" {\n%s\n}\n' "$2" >client/bad_tests.blood
-    if blood test -k 'invalid' --no-color >log 2>&1; then echo "Unexpected acceptance of $1"; exit 1; fi
+    if blood test --frozen -k 'invalid' --no-color >log 2>&1; then echo "Unexpected acceptance of $1"; exit 1; fi
     grep -E "(rejected|unsupported) $1:.*client/bad_tests.blood" log || { cat log; exit 1; }
 }
 reject closure 'let body = { mut child: html_dsl.Builder => child.text("stored") }

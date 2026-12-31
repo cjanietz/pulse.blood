@@ -1,0 +1,88 @@
+namespace pulse_inspect
+
+// The dashboard, threshold validator and guide share this closed catalog.
+// Time windows are in milliseconds. Durations remain integer nanoseconds.
+pub struct Rule {
+    code: str
+    title: str
+    scope: str
+    unit: str
+    threshold: u64
+    window_ms: u64
+    suggestion: str
+}
+
+pub fn rule(n: u64) -> Option<Rule> {
+    match n {
+        1 => .Some(Rule { code: "PULSE-D001", title: "Region time", scope: "Timed region attempt",
+            unit: "ns", threshold: 16000000, window_ms: 0,
+            suggestion: "Inspect this region's projection and markup." })
+        2 => .Some(Rule { code: "PULSE-D002", title: "Snapshot size", scope: "Encoded snapshot",
+            unit: "bytes", threshold: 32768, window_ms: 0,
+            suggestion: "Compare escaped bytes with checked HTML and page the list." })
+        3 => .Some(Rule { code: "PULSE-D003", title: "Render retries", scope: "Refresh",
+            unit: "retries", threshold: 2, window_ms: 0,
+            suggestion: "Check changing reads and stale installations." })
+        4 => .Some(Rule { code: "PULSE-D004", title: "Refresh rate", scope: "Live region",
+            unit: "installs", threshold: 10, window_ms: 1000,
+            suggestion: "Review the publishers and the region's watch scope." })
+        5 => .Some(Rule { code: "PULSE-D005", title: "Topic audience", scope: "Publication",
+            unit: "targets", threshold: 64, window_ms: 0,
+            suggestion: "Compare the topic's members with the intended audience." })
+        6 => .Some(Rule { code: "PULSE-D006", title: "Queue pressure", scope: "Connection",
+            unit: "percent", threshold: 80, window_ms: 0,
+            suggestion: "Check slow readers, encoded size and the connection limit." })
+        7 => .Some(Rule { code: "PULSE-D007", title: "Reattachments", scope: "Page",
+            unit: "rejoins", threshold: 3, window_ms: 30000,
+            suggestion: "Check close reasons and proxy timeouts." })
+        8 => .Some(Rule { code: "PULSE-D008", title: "Synchronization failures", scope: "Page",
+            unit: "failures", threshold: 2, window_ms: 0,
+            suggestion: "Check readiness, rendering and authorization before handoff." })
+        9 => .Some(Rule { code: "PULSE-D009", title: "Feed lag", scope: "Reader",
+            unit: "positions", threshold: 64, window_ms: 0,
+            suggestion: "Check feed progress and writer contention." })
+        10 => .Some(Rule { code: "PULSE-D010", title: "Missing observations", scope: "Run",
+            unit: "losses", threshold: 1, window_ms: 10000,
+            suggestion: "Check capture capacity, omitted causes and exporter progress." })
+        _ => .None
+    }
+}
+
+@derive(Copy, Eq)
+pub enum InvalidRule { UnknownRule, Threshold, Window, Percentage }
+
+@derive(Copy)
+pub struct Settings {
+    priv thresholds: [u64; 10] = [0u64; 10]
+    priv windows: [u64; 10] = [0u64; 10]
+}
+
+pub fn Settings.defaults() -> Settings {
+    let settings = Settings {}
+    for i in 0..10 {
+        let r = rule(i+1) ?? continue
+        settings.thresholds[i] = r.threshold
+        settings.windows[i] = r.window_ms
+    }
+    settings
+}
+
+pub fn Settings.threshold(s: Settings, id: u64) -> u64 {
+    if id == 0 || id > 10 { return 0 }
+    s.thresholds[id-1]
+}
+
+pub fn Settings.window(s: Settings, id: u64) -> u64 {
+    if id == 0 || id > 10 { return 0 }
+    s.windows[id-1]
+}
+
+pub fn Settings.change(mut s: Settings, id: u64, threshold: u64, window_ms: u64) -> Result<(),InvalidRule> {
+    let r = rule(id) ?? return .Err(.UnknownRule)
+    if threshold == 0 { return .Err(.Threshold) }
+    if id == 6 && threshold > 100 { return .Err(.Percentage) }
+    if window_ms > 600000 || (window_ms == 0) != (r.window_ms == 0) { return .Err(.Window) }
+    s.thresholds[id-1] = threshold
+    s.windows[id-1] = window_ms
+    .Ok(())
+}

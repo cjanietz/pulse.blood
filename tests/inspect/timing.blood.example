@@ -1,0 +1,21 @@
+namespace client
+
+test "timed region" {
+    let pages = pulse.Pages.new(1, 100, 5)
+    let who = pulse.Scope { session: 1, principal: 1, tenant: 1, route: 7, build: 1 }
+    let .Ok(page) = pages.mount(1, who, true, 0) { _ => } else { assert false; return }
+    let screen = pulse.screen<u64>(page)
+    let b = screen.begin(.Some(2))
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.reset()
+        std.sys.Clock.Test.set_step(std.time.nanos(17))
+        let skip = pulse_inspect.timed_region(mut b, 1, 500) { _ => assert false }
+        let cost = pulse_inspect.timed_region(mut b, 2, 500) { v =>
+            v.watch(8)
+            v.render { h => h.p("one") }
+        }
+        assert skip is .None && cost == .Some(17)
+    }
+    let .Ok(html) = screen.install(pages, who, 0, move b) else { assert false; return }
+    assert html.read().contains("<p>one</p>")
+}

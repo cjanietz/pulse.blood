@@ -9,7 +9,7 @@ before admitting users.
 
 ## Verify the distribution
 
-Use the repository root on Apple silicon macOS with Blood 0.0.20,
+Use the repository root on Apple silicon macOS with [Blood 0.0.25](development.md#select-blood-0025),
 Python 3.11, OpenSSL and the system patch utility. Prepare locked packages
 and the pinned Chromium runtime once. Each verification command then
 runs from the checkout using disposable application directories.

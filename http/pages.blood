@@ -16,6 +16,10 @@ pub struct Hub<T: Copy + Eq> {
     pages: pulse.Pages
     slots: Vec<Page<T>> = []
     priv serial: u64 = 0
+    priv observed: ObservedAction = .{}
+    priv submissions: u64 = 0
+    priv last_action: u64 = 0
+    priv pushes: Vec<PendingPush> = []
     max_streams: u64 = 64
     priv retired: Vec<http.ConnId> = []
 }
@@ -25,7 +29,7 @@ pub fn Hub.expire<T: Copy + Eq>(mut h: Hub<T>, now: u64) {
     while i > 0 {
         i -= 1
         let p = h.slots[i]
-        if !h.pages.live(p.mount, p.scope, now) { h.discard(i) }
+        if !h.pages.live(p.mount, p.scope, now) { h.retire_page(i,1) }
     }
 }
 
@@ -35,6 +39,10 @@ pub fn Hub.open<T: Copy + Eq>(mut h: Hub<T>, who: pulse.Scope, now: u64, path: s
     let .Ok(m) = h.pages.mount(h.serial, who, true, now) { _ => } else { return .None }
     h.slots.push(Page { mount: m, scope: who, path: path.clone(), query: query.clone(), csrf: token.clone(),
         screen: pulse.screen<T>(m), keys: keys.clone() })
+    if h.index.trace.active() {
+        let page = h.index.track(m,keys)
+        if page != 0 { h.index.trace.record(.{ kind: .Page, page }) }
+    }
     .Some(h.slots.len() - 1)
 }
 
@@ -62,41 +70,74 @@ pub struct Context {
 }
 
 pub fn Hub.draw<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, view: (mut pulse.Batch<T>, move Context) -> (), only: Option<u64> = .None) -> Option<html_dsl.Html> {
-    h.refresh(i, now, view, only, [], { _ => 0 }, { _ => true })
+    if h.index.trace.active() {
+        let m = h.slots[i].mount
+        if h.observed.id != 0 { h.index.reason(m, only, .Private, h.observed.id) }
+        else if only is .Some(_) { h.index.reason(m, only, .Explicit) }
+        else { h.index.reason(m, only, .Initial) }
+        for key in h.slots[i].keys {
+            if only is .Some(k) && k != key { continue }
+            h.index.select_refresh(m,key)
+        }
+    }
+    h.refresh(i, now, { b, move ctx => view(mut b,move ctx); RenderTimes {} },
+        only, [], { _ => 0 }, { _ => true }, false, { _ => 0 })
 }
 
-fn Hub.refresh<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, view: (mut pulse.Batch<T>, move Context) -> (),
-    only: Option<u64>, selected: [u64], version: (pulse.Scope) -> u64, allowed: (pulse.Scope) -> bool) -> Option<html_dsl.Html> {
-    for _attempt in 0..3 {
+fn Hub.refresh<T: Copy + Eq>(mut h: Hub<T>, i: u64, now: u64, view: (mut pulse.Batch<T>, move Context) -> RenderTimes,
+    only: Option<u64>, selected: [u64], version: (pulse.Scope) -> u64, allowed: (pulse.Scope) -> bool,
+    live: bool, label: (T) -> u64) -> Option<html_dsl.Html> {
+    for attempt in 0..3 {
+        h.attempt(i,only,selected,attempt)
         let p = h.slots[i]
         let scope = p.scope
-        if _attempt > 0 && !allowed(scope) { return .None }
+        if attempt > 0 && !allowed(scope) { h.render_result(i,now,only,selected,live,7); return .None }
         let batch = h.index.begin(p.screen, only)
         batch.select(selected)
         let before = version(scope)
-        let errors = h.pages.feedback(p.mount, p.scope, now) ?? return .None
+        let errors = h.pages.feedback(p.mount, p.scope, now) ?? { h.render_result(i,now,only,selected,live,8); return .None }
         let legacy = pulse.feedback(errors, pulse.Editor {})
         let ctx = Context { mount: p.mount.wire(), scope, errors: move errors, path: p.path.clone(), query: p.query.clone(), csrf: p.csrf.clone(),
             draft: legacy.draft.clone(), error: legacy.error.clone() }
         let document: Option<u64> = if only is .None { .Some(65536) } else { .None }
-        view(mut batch, move ctx)
-        if before != version(scope) { continue }
-        if h.slots[i].stream is .Some(_) {
-            match h.index.install(mut h.slots[i].screen, h.pages, scope, now, move batch, document) {
-                .Ok(html) => { return .Some(html.clone()) }
-                .Err(.Stale) => { continue }
-                .Err(_) => { return .None }
+        let times = view(mut batch, move ctx)
+        h.rendered(i,batch,times,attempt)
+        if before != version(scope) { h.render_result(i,now,only,selected,live,1); continue }
+        let indexed = h.slots[i].stream is .Some(_)
+        let result = if indexed {
+            h.index.install_labeled(mut h.slots[i].screen, h.pages, scope, now, move batch, document, label)
+        } else {
+            h.slots[i].screen.install(h.pages, scope, now, move batch, document)
+        }
+        match move result {
+            .Ok(html) => {
+                h.render_result(i,now,only,selected,live,0)
+                return .Some(move html)
+            }
+            .Err(reason) => {
+                h.render_result(i,now,only,selected,live,fault(reason))
+                if indexed && reason == .Stale { continue }
+                return .None
             }
         }
-        let .Ok(doc) = h.slots[i].screen.install(h.pages, scope, now, move batch, document) else { return .None }
-        return .Some(move doc)
     }
     .None
 }
 
 pub fn Hub.discard<T: Copy + Eq>(mut h: Hub<T>, i: u64) {
+    h.retire_page(i,2)
+}
+
+fn Hub.retire_page<T: Copy + Eq>(mut h: Hub<T>, i: u64, reason: u64) {
     let page = h.slots.remove(i) ?? return
     h.index.retire(page.mount)
+    if h.index.trace.active() {
+        h.abandon(page.mount)
+        h.index.trace_close(page.mount,8)
+        let refs = h.index.references(page.mount)
+        if refs.page != 0 { h.index.trace.record(.{ kind: .Retired, page: refs.page, code: reason }) }
+        h.index.forget(page.mount)
+    }
     if page.stream is .Some(old) { h.retired.push(old.socket) }
     let _removed = h.pages.unmount(page.mount)
 }

@@ -9,6 +9,7 @@ import time
 
 import distribution as dist
 from distribution import ROOT, require
+from runtime import evidence, verify_runtime
 
 sys.path.insert(0, str(ROOT/"tests/qualification"))
 import runner
@@ -25,6 +26,9 @@ CASES.update({
     "firefox-protocol": runner.CATALOG["conformance"],
     "prerequisites": [("python3 -B tests/qualification/prerequisites.py run", ["Prerequisites passed"])],
     "observations": [("sh tests/performance.sh observe", ["Performance observe passed"])],
+    "inspect-paired": [("sh tests/inspect.sh profile", [
+        "memory disabled <1%", "memory enabled <5%",
+        "durable disabled <1% descriptive", "durable enabled <5% descriptive"])],
     "export": [("sh tests/export_check.sh", ["Independent source export passed"])],
     "audit": [("python3 -B tests/distribution.py audit REV", ["Reviewed"])],
     "archives": [("python3 -B tests/distribution.py rehearsal REV", ["Verified zip", "Verified tar"])],
@@ -87,7 +91,7 @@ def verify_rows(rows, names):
 
 def execute(name, sha):
     start = time.monotonic_ns()
-    engine = "firefox" if name in ("firefox","firefox-protocol") else "chromium"
+    engine = "firefox" if name in ("firefox","firefox-protocol","inspect-firefox") else "chromium"
     for cmd, markers in CASES[name]:
         if not runner.run_command(cmd.replace(" REV"," "+sha).split(), markers, engine, 1800):
             print("Failed", name, cmd, flush=True)
@@ -102,7 +106,7 @@ def job_identity(job, event, sha, run, attempt):
     return dict(schema=PLAN["schema"], job=job, event=event, revision=sha, run=str(run),
                 attempt=str(attempt), artifact=f"pulse-checks-{run}-{attempt}",
                 profile="hosted-observation" if job=="measurements" else "macos-arm64",
-                manifest=digest(ROOT/"tests/suites.json"))
+                manifest=digest(ROOT/"tests/suites.json"), inputs=evidence())
 
 
 def verify_measurements(summary):
@@ -127,11 +131,15 @@ def hosted(job):
     env = os.environ
     event, sha = env["GITHUB_EVENT_NAME"], env["GITHUB_SHA"]
     names = jobs(event, env["GITHUB_REPOSITORY"], env["GITHUB_REF"])[job]
-    info = job_identity(job, event, sha, env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"])
-    require(dist.git("rev-parse","HEAD").decode().strip()==sha, "wrong checkout")
     path = ROOT/"build/ci"/(job+".json")
     path.unlink(missing_ok=True)
+    verify_runtime()
+    info = job_identity(job, event, sha, env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"])
+    require(dist.git("rev-parse","HEAD").decode().strip()==sha, "wrong checkout")
     rows = [execute(name, sha) for name in names]
+    verify_runtime()
+    require(info == job_identity(job, event, sha, env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"])
+            and dist.git("rev-parse","HEAD").decode().strip()==sha, "changed CI inputs")
     # Only catalog constants, bounded identifiers and measured numbers leave the runner.
     data = dict(info, suites=rows)
     if job == "measurements" and all(row["status"]=="pass" for row in rows):
@@ -149,7 +157,7 @@ def hosted_all():
         print("::group::"+job, flush=True)
         try:
             hosted(job)
-        except Exception as error:
+        except (Exception, SystemExit) as error:
             failed.append(job)
             print(f"::error::{job} failed ({type(error).__name__})", flush=True)
         finally:
@@ -162,9 +170,12 @@ def identity(sha):
     require(dist.git("rev-parse", "refs/heads/main").decode().strip()==sha, "main changed")
     inputs = ["package.lock","tests/http/package.lock","tests/storage/package.lock","tests/assets.json",
               "tests/support.json","tests/qualification/baseline.json","tests/suites.json",
-              "tests/toolchain.sh",".github/workflows/ci.yml"]
-    return dict(git, version="1.0.0", repository=REPO, source=runner.profile()["source"],
-                compiler=runner.profile()["blood"], inputs={p:digest(ROOT/p) for p in inputs})
+              "tests/toolchain.sh","tests/runtime.py","tests/environment.sh","tests/git-transport.sh",
+              "tests/dependencies.py",
+              "tests/inspect/control.json","tests/inspect/target.json",".github/workflows/ci.yml"]
+    current = runner.profile()
+    return dict(git, version="1.0.0", repository=REPO, source=current["source"],
+                compiler=current["blood"], verified=current["inputs"], inputs={p:digest(ROOT/p) for p in inputs})
 
 
 def validate(sha):
@@ -176,7 +187,7 @@ def validate(sha):
     return data
 
 
-EXTRAS = ["candidate","firefox-protocol","controls","audit","export","rehearsal"]
+EXTRAS = ["candidate","firefox-protocol","controls","audit","archives","export","rehearsal"]
 CASES["rehearsal"] = [("python3 -B tests/release.py rehearse REV", ["Rehearsal passed"])]
 
 

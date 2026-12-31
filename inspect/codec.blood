@@ -1,0 +1,174 @@
+namespace pulse_inspect
+
+// The first word is the format. The fifth holds an envelope tag and
+// a stable event number. No compiler layout is part of the wire format.
+@derive(Copy, Eq)
+pub enum Envelope { Event, Begin, State, End, Heartbeat }
+
+@derive(Copy, Eq)
+pub struct Packet { envelope: Envelope, fact: pulse.Observation }
+
+@derive(Copy, Eq)
+pub enum InvalidPacket { Size, Version, Envelope, Kind, Fields, Order }
+
+fn event_number(kind: pulse.ObservationKind) -> u64 {
+    match kind {
+        .Page => 1
+        .Attached => 2
+        .Detached => 3
+        .Retired => 4
+        .Watch => 5
+        .Unwatch => 6
+        .Action => 7
+        .Decision => 8
+        .Response => 9
+        .Publication => 10
+        .Visit => 11
+        .Selected => 12
+        .Attempt => 13
+        .Rendered => 14
+        .Installed => 15
+        .Encoded => 16
+        .Push => 17
+        .Queue => 18
+        .Sync => 19
+        .Feed => 20
+        .Batch => 21
+        .Overflow => 22
+        .Failed => 23
+        .Loss => 24
+        .Health => 25
+        .Private => 26
+        .Invalidated => 27
+        .Ack => 28
+        .Discarded => 29
+    }
+}
+
+fn event_kind(number: u64) -> Option<pulse.ObservationKind> {
+    match number {
+        1 => .Some(.Page)
+        2 => .Some(.Attached)
+        3 => .Some(.Detached)
+        4 => .Some(.Retired)
+        5 => .Some(.Watch)
+        6 => .Some(.Unwatch)
+        7 => .Some(.Action)
+        8 => .Some(.Decision)
+        9 => .Some(.Response)
+        10 => .Some(.Publication)
+        11 => .Some(.Visit)
+        12 => .Some(.Selected)
+        13 => .Some(.Attempt)
+        14 => .Some(.Rendered)
+        15 => .Some(.Installed)
+        16 => .Some(.Encoded)
+        17 => .Some(.Push)
+        18 => .Some(.Queue)
+        19 => .Some(.Sync)
+        20 => .Some(.Feed)
+        21 => .Some(.Batch)
+        22 => .Some(.Overflow)
+        23 => .Some(.Failed)
+        24 => .Some(.Loss)
+        25 => .Some(.Health)
+        26 => .Some(.Private)
+        27 => .Some(.Invalidated)
+        28 => .Some(.Ack)
+        29 => .Some(.Discarded)
+        _ => .None
+    }
+}
+
+fn valid(f: pulse.Observation) -> bool {
+    if f.run == 0 { return false }
+    if f.kind == .Health {
+        return f.code <= 1 && f.page == 0 && f.connection == 0 && f.root == 0 &&
+            f.action == 0 && f.publication == 0 && f.topic == 0 && f.refresh == 0
+    }
+    if f.seq == 0 { return false }
+    match f.kind {
+        .Page | .Retired | .Invalidated => f.page > 0 && f.code <= 8
+        .Attached | .Detached | .Sync | .Queue | .Overflow => f.page > 0 && f.connection > 0 && f.code <= 12
+        .Watch | .Unwatch => f.page > 0 && f.root > 0 && f.topic > 0 && f.code <= 3
+        .Action => f.action > 0 && f.code <= 2 && f.detail <= 7
+        .Decision => f.action > 0 && f.code <= 10 && f.detail <= 7
+        .Response => f.action > 0 && f.code >= 100 && f.code <= 599
+        .Publication => f.publication > 0 && f.topic > 0 && f.code <= 3 && f.detail <= 3
+        .Visit => f.page > 0 && f.root > 0 && f.topic > 0 && f.code <= 2
+        .Selected | .Attempt | .Rendered | .Installed | .Encoded | .Failed =>
+            f.page > 0 && f.root > 0 && f.refresh > 0 && f.code <= 12
+        .Private | .Ack => f.page > 0 && f.action > 0 && f.code <= 4
+        .Batch => (f.page > 0 || f.code == 2) && f.code <= 10
+        .Discarded => f.page > 0 && f.code <= 10
+        .Push => f.connection > 0 && f.page > 0 && f.code <= 8 && f.detail <= 4
+        .Feed | .Loss => f.code <= 3
+        .Health => false
+    }
+}
+
+pub fn pack(mut tx: std.bytes.Bytes, envelope: Envelope, f: pulse.Observation) {
+    let tag: u64 = match envelope {
+        .Event => 0
+        .Begin => 1
+        .State => 2
+        .End => 3
+        .Heartbeat => 4
+    }
+    tx.push_u64_le(format_version())
+    tx.push_u64_le(f.run)
+    tx.push_u64_le(f.seq)
+    tx.push_u64_le(f.ns)
+    tx.push_u64_le(tag * 256 + event_number(f.kind))
+    tx.push_u64_le(f.page)
+    tx.push_u64_le(f.connection)
+    tx.push_u64_le(f.root)
+    tx.push_u64_le(f.topic)
+    tx.push_u64_le(f.action)
+    tx.push_u64_le(f.publication)
+    tx.push_u64_le(f.refresh)
+    tx.push_u64_le(f.code)
+    tx.push_u64_le(f.value)
+    tx.push_u64_le(f.limit)
+    tx.push_u64_le(f.detail)
+}
+
+pub fn unpack(data: [u8]) -> Result<Packet, InvalidPacket> {
+    if data.len() != 128 { return .Err(.Size) }
+    let r = std.bytes.Reader.new(data)
+    if r.u64_le() != .Some(format_version()) { return .Err(.Version) }
+    let run = r.u64_le() ?? return .Err(.Size)
+    let seq = r.u64_le() ?? return .Err(.Size)
+    let ns = r.u64_le() ?? return .Err(.Size)
+    let tag = r.u64_le() ?? return .Err(.Size)
+    let envelope: Envelope = match tag / 256 {
+        0 => .Event
+        1 => .Begin
+        2 => .State
+        3 => .End
+        4 => .Heartbeat
+        _ => { return .Err(.Envelope) }
+    }
+    let kind = event_kind(tag % 256) ?? return .Err(.Kind)
+    if (kind == .Health) != (envelope is .Begin | .End | .Heartbeat) { return .Err(.Envelope) }
+    let f = pulse.Observation { kind, run, seq, ns,
+        page: r.u64_le() ?? return .Err(.Size),
+        connection: r.u64_le() ?? return .Err(.Size),
+        root: r.u64_le() ?? return .Err(.Size),
+        topic: r.u64_le() ?? return .Err(.Size),
+        action: r.u64_le() ?? return .Err(.Size),
+        publication: r.u64_le() ?? return .Err(.Size),
+        refresh: r.u64_le() ?? return .Err(.Size),
+        code: r.u64_le() ?? return .Err(.Size),
+        value: r.u64_le() ?? return .Err(.Size),
+        limit: r.u64_le() ?? return .Err(.Size),
+        detail: r.u64_le() ?? return .Err(.Size) }
+    if !valid(f) { return .Err(.Fields) }
+    .Ok(Packet { envelope, fact: f })
+}
+
+// Decimal strings preserve all 64 bits in browser JSON. The versioned
+// positional schema keeps bounded pages of observations small.
+pub fn json_record(f: pulse.Observation) -> str {
+    "[\"${f.run}\",\"${f.seq}\",\"${f.ns}\",${event_number(f.kind)},\"${f.page}\",\"${f.connection}\",\"${f.root}\",\"${f.topic}\",\"${f.action}\",\"${f.publication}\",\"${f.refresh}\",\"${f.code}\",\"${f.value}\",\"${f.limit}\",\"${f.detail}\"]"
+}

@@ -74,6 +74,19 @@ class Release(unittest.TestCase):
                 change(copy)
                 with self.assertRaises((ValueError,FileNotFoundError)):
                     rel.observations("remote",folder,copy,identity,True)
+            run = data["runs"][0]
+            job = folder/"pulse-checks-1-1/core.json"
+            original = r.read(job)
+            for key in ("compiler","store","binary_sha256","store_sha256","support_sha256",
+                        "blood_revision","locks","renderer","renderer_version","renderer_hash"):
+                damaged = deepcopy(original)
+                damaged["inputs"][key] = "changed"
+                r.save(job, damaged)
+                run["artifacts"]["core"] = r.digest(job)
+                with self.assertRaisesRegex(ValueError, "job identity mismatch"):
+                    rel.observations("remote",folder,data,identity,True)
+            r.save(job, original)
+            run["artifacts"]["core"] = r.digest(job)
             log = folder/"remote-links.log"
             log.write_text("changed")
             with self.assertRaises(ValueError):

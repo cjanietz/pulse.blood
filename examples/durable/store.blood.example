@@ -54,6 +54,7 @@ fn stage(current: Option<str>, who: pulse.Scope, edit: pulse.Input<Action>) -> R
 }
 
 struct Pending {
+    observation: Option<pulse_http.ObservedAction> = .None
     who: pulse.Scope
     mount: pulse.Mount
     editor: pulse.Editor
@@ -63,7 +64,7 @@ struct Pending {
     write: pulse_sqlite.Write
 }
 
-struct Finished { cmd: Pending, outcome: pulse.Completion<u64> }
+struct Finished { cmd: Pending, outcome: pulse.Completion<u64>, elapsed: Option<u64> = .None }
 linear struct Job { task: http.OffloadJob<Finished>, cmd: Pending }
 
 fn execute(c: Pending) -> pulse.Completion<u64> needs { std.sys.Fs, std.sys.Clock } {
@@ -75,8 +76,10 @@ fn execute(c: Pending) -> pulse.Completion<u64> needs { std.sys.Fs, std.sys.Cloc
 fn writer(jobs: std.sync.Channel<Job>) needs { std.sys.Fs, std.sys.Clock } {
     while move (try jobs.recv()) is .Ok(job) {
         let Job { task,cmd } = move job
+        let start = if cmd.observation is .Some(_) { std.sys.Clock.now() } else { 0u64 }
         let result = execute(cmd)
-        let _ = task.complete(Finished { cmd: move cmd, outcome: move result })
+        let elapsed: Option<u64> = if cmd.observation is .Some(_) { .Some(std.sys.Clock.now()-start) } else { .None }
+        let _ = task.complete(Finished { cmd: move cmd, outcome: move result, elapsed })
     }
 }
 

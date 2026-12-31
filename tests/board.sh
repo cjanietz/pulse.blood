@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+. ./tests/environment.sh
 . ./tests/browser_env.sh
 case "${1:-test}" in
     serve|native|build|archive) ;;

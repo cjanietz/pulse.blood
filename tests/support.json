@@ -1,6 +1,6 @@
 {
-  "compiler": "0.0.20",
-  "store": "c0ae8ad1",
+  "compiler": "0.0.25",
+  "store": "e480e909",
   "platform": "macOS arm64",
   "packages": [
     "pulse",
@@ -8,7 +8,18 @@
     "pulse_sqlite"
   ],
   "version": "1.0.0",
-  "renderer": "7c51a9fedac03a65240345adcac53cbd93f94d59",
+  "renderer": "0115b2d1ff0b5d96280f8e313ec94d87a14ba665",
+  "renderer_version": "2.0.0",
+  "renderer_hash": "blake3:cfe22cf0c79aaf8a32b7aecb7a570e551c45f82441fd2768b022a264c4cc36bc",
+  "blood_revision": "427981f4d5a53da52eaa1f70b75170bd23c2de46",
+  "store_vintage": "e480e909ff3ee1f9b5d59b2ac315f2281f30f8afe0da5bac00010e0267188aee",
+  "binary_sha256": "50913458f1b8177e8a094bb49efec55f5c7d13c6fedd06feef828207a2eba1c6",
+  "store_sha256": "ec7992c5dc738493bd6a5e23d82da63645cf621a8634bfd6c4d57615edd0e84c",
+  "locks": {
+    "package.lock": "e2cb6ca806a4a8ec852f1d33ba73c085d69e7163a3d18e9ee7229474e3af236b",
+    "tests/http/package.lock": "05bbc364c0a4a37fa56425b66f41cc8b62a5d2bc0581399f08514ee30da2406b",
+    "tests/storage/package.lock": "53a5c52d0726932ed2768fbed186bdfa6685f333fd79bad4ca733a18e1650dfd"
+  },
   "protocol": 1,
   "build": 1,
   "schema": 2,
@@ -50,7 +61,7 @@
     "scope": "single-host"
   },
   "inventory": {
-    "pulse": "64a7fa8f17353d3c73d8539cfc9bfd39451d3dffbf77e14b5c726c9c90adac4f",
-    "pulse_http": "2252fcf1e39b695352cb7c8a6ed678618847d3fe5f54efce41546ae5b1a52d7e"
+    "pulse": "1f46311e5153efb5111532f5c84aacf0f049363e7e9e021a23e9e5f53fa9e1f2",
+    "pulse_http": "5963166a9088232f775d7dc675058b557a25d6248425161a3acb4bcb8fd2896e"
   }
 }

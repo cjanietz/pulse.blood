@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Added the optional [Pulse Inspector](docs/inspector.md) for the in-memory
+  and SQLite development boards. Trace a write from dispatch to delivery,
+  inspect current watches and tune ten diagnostic rules per viewer.
+- Added bounded, content-free capture, a separate loopback viewer and
+  independent Chromium and Firefox checks. Existing clients keep their
+  grants, assets, protocol and storage schema. The [paired measurements](docs/performance.md#inspector-overhead)
+  use a separate pre-change control.
+
 ## 1.0.0
 
 First stable contract for pulse and pulse_http. See [compatibility](docs/compatibility.md)

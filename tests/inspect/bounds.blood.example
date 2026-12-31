@@ -1,0 +1,59 @@
+namespace client
+
+test "capture bounds" {
+    let empty = pulse.registry<u64>()
+    assert empty.trace.reserved() == 0 && !empty.trace.active()
+    assert pulse.Trace.open(0) is .None
+    assert pulse.Trace.open(1, .{ history: 0 }) is .None
+    assert pulse.Trace.open(1, .{ history: 4097 }) is .None
+    assert pulse.Trace.open(1, .{ bytes: 4194305 }) is .None
+    assert pulse.Trace.open(1, .{ bytes: 128 }) is .None
+    assert pulse.Trace.open(1, .{ live: 0 }) is .None
+    assert pulse.Trace.open(1, .{ causes: 9 }) is .None
+    let t = pulse.Trace.open(1) ?? { assert false; return }
+    assert t.reserved() > 0 && t.reserved() <= 4194304
+    t.begin_turn(80)
+    for i in 0..4096 {
+        t.record(.{ kind: .Installed, page: 12, root: 13, refresh: 14, value: i+1 })
+    }
+    assert t.floor() == 1 && t.health().seq == 4096 && t.health().detail == 1
+    t.begin_turn(79)
+    t.record(.{ kind: .Installed, page: 12, root: 13, refresh: 14, value: 4097 })
+    assert t.floor() == 2 && t.health().seq == 4097 && t.health().value == 0
+    assert t.event(1) is .None && t.event(2) is .Some(_) && t.event(4097) is .Some(_)
+    let .Some(last) = t.state(0) else { assert false; return }
+    assert last.value == 4097 && last.ns == 80
+    let budget = 2097152 + std.mem.size_of<pulse.Observation>() * 12
+    let small = pulse.Trace.open(2, .{ live: 4, history: 10, bytes: budget }) ?? { assert false; return }
+    for i in 0..5 { small.record(.{ kind: .Page, page: i+1 }) }
+    assert small.health().value == 2 && small.health().code == 1 && small.health().detail == 4
+    assert small.floor() == 2 && small.reserved() <= budget
+    let capped = pulse.Trace.open(3, .{ per_turn: 1 }) ?? { assert false; return }
+    capped.record(.{ kind: .Page, page: 42 })
+    capped.record(.{ kind: .Retired, page: 42 })
+    assert capped.health().detail == 0 && capped.health().value == 1 && capped.event(2) is .None
+    capped.begin_turn(1)
+    capped.record(.{ kind: .Page, page: 43 })
+    capped.omit(3)
+    assert capped.floor() == 3 && capped.health().limit == 3 && capped.health().value == 1
+}
+
+test "capture projection" {
+    let t = pulse.Trace.open(4) ?? { assert false; return }
+    t.record(.{ kind: .Page, page: 1 })
+    t.record(.{ kind: .Attached, page: 1, connection: 2 })
+    t.record(.{ kind: .Installed, page: 1, connection: 2, root: 3, refresh: 4, value: 7 })
+    t.record(.{ kind: .Watch, page: 1, connection: 2, root: 3, topic: 6 })
+    t.record(.{ kind: .Watch, page: 1, connection: 2, root: 3, topic: 6 })
+    t.record(.{ kind: .Queue, page: 1, connection: 2, limit: 65536 })
+    t.record(.{ kind: .Failed, page: 1, connection: 2, root: 3, refresh: 8, code: 2 })
+    assert t.health().detail == 6
+    t.record(.{ kind: .Detached, page: 1, connection: 1 })
+    assert t.health().detail == 6
+    t.record(.{ kind: .Detached, page: 1, connection: 2 })
+    assert t.health().detail == 3
+    t.record(.{ kind: .Installed, page: 1, root: 3, refresh: 9, value: 8 })
+    assert t.health().detail == 2
+    t.record(.{ kind: .Retired, page: 1 })
+    assert t.health().detail == 0
+}

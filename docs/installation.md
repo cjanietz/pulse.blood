@@ -1,7 +1,8 @@
 # Install Pulse locally
 
+Select the [isolated compiler and private cache](development.md#select-blood-0025).
 From the checkout, run `sh tests/prepare.sh` with Git and network access.
-This fetches the locked html_dsl 1.0.0 dependency and checks the version client.
+This fetches the locked html_dsl 2.0.0 dependency and checks the version client.
 Then run `sh tests/consumer.sh` offline to repeat the zero-grant check.
 Expect one executed version test per run. Use `sh tests/pages.sh` to try
 the checked HTML consumer. None of these commands need the HTTP cache.
@@ -19,25 +20,36 @@ Verification never regenerates the source lock to hide a mismatch.
 
 ## Keep a pinned client
 
-Use Blood 0.0.20, store vintage c0ae8ad1, Clang 16+, Git and POSIX sh on
+Use Blood 0.0.25, store vintage e480e909, Clang 16+, Git and POSIX sh on
 macOS arm64. Run `sh tests/toolchain.sh` to verify the compiler and store
-digest. Start at the root of a clean Git checkout containing the desired
-commit. Keep the checkout available as the client's file origin. Use an
-empty destination outside it. Run the following in a subshell if you want
-to keep your current directory.
+digest. Use a clean Git checkout containing these target pins as the file
+origin. First prepare the renderer
+above. Run this in another fresh subshell with a new client cache, then exit
+that shell to restore the checkout environment.
 
 ```sh
 source_dir=$(pwd -P)
+. ./tests/environment.sh
 revision=$(git rev-parse --verify HEAD)
-mkdir ../pulse-client
-cd ../pulse-client
+client=$(mktemp -d)
+cd "$client"
+prepared=$BLOOD_PKG_CACHE
+BLOOD_PKG_CACHE=$(mktemp -d "$PULSE_CACHE/client-packages.XXXXXXXX")
+export BLOOD_PKG_CACHE
+cp -R "$prepared/." "$BLOOD_PKG_CACHE/"
+pulse_acquire file
 printf '%s\n' 'Package { name: "client" }' >package.blood
 blood pkg add "file://$source_dir" --name=pulse --rev="$revision"
-blood pkg add https://github.com/cjanietz/html.blood.git --name=html_dsl --rev=7c51a9fedac03a65240345adcac53cbd93f94d59
+blood pkg add https://github.com/cjanietz/html.blood.git --name=html_dsl --rev=0115b2d1ff0b5d96280f8e313ec94d87a14ba665
 blood pkg lock
+blood pkg fetch
+cp package.lock expected.lock
+unset PULSE_GIT_PROTOCOL
+export BLOOD_GIT=/usr/bin/false BLOOD_OFFLINE=1
 cp "$source_dir/examples/basic.blood.example" basic_tests.blood
 cp "$source_dir/examples/fragment.blood.example" fragment_tests.blood
 blood pkg lock --offline
+cmp package.lock expected.lock
 sh "$source_dir/tests/run-one.sh" "client.pulse consumer version"
 sh "$source_dir/tests/run-one.sh" "client.shared builder"
 ```
@@ -53,14 +65,15 @@ check fails, restore the reviewed manifest and lock together, fetch with
 
 ## Use HTTP from the same revision
 
-Return to the source root. The nested Git selection probe in the installer
-can report “only direct root dependencies”. Use a workspace for the adapter.
+Return to the source root. Blood 0.0.25 rejects the nested local Git probe with
+“only direct root dependencies”. Use a workspace for the adapter.
 See the exact [client manifest](../tests/http/package.blood.example),
 [workspace](../tests/http/workspace.blood.example) and [lock](../tests/http/package.lock).
 The [runner](../tests/http.sh) copies root sources to pulse, http sources
 to pulse_http and the live example into client, dropping `.example`.
 It places pulse.js and pulse.css beside the server. Keep all copies from
-the same revision. The core and renderer have no grants. Give both http
+the same revision. The core, renderer and native html have no grants. The adapter
+declares native html directly alongside the pinned html_dsl 2.0.0. Give both http
 and pulse_http Clock, Fs, Net, Process, Random and Scheduler. Grant Clock
 via http → schedule, Fs via http → tls and Fs plus Net via http → tls.io.
 A missing Clock grant must name the affected edge.
@@ -72,14 +85,21 @@ The script works by absolute path from another directory. Ctrl-C closes
 the listener and removes the workspace. Review [compatibility](compatibility.md)
 before deploying. Public remote installs and other toolchains remain unverified.
 
-## Install the published version
+## Install a published revision
 
-After publication copy the full revision from the
-[1.0.0 release](https://github.com/cjanietz/pulse.blood/releases/tag/v1.0.0)
-into the shell variable `revision`. In an empty client with the manifest
-shown above, run
+The existing [1.0.0 release](https://github.com/cjanietz/pulse.blood/releases/tag/v1.0.0)
+predates these compiler and renderer inputs. Use only a separately verified
+public revision containing the same pins for an online check. In a new
+subshell, source `. ./tests/environment.sh` from the checkout, select
+a fresh empty package cache and run `pulse_acquire https` for acquisition.
+Blood clears ambient Git protocol variables. The [Git helper](../tests/git-transport.sh)
+enforces the selected transport in Git itself. Set `revision`
+to the reviewed full commit. In an empty client with the manifest shown
+above, run
 `blood pkg add https://github.com/cjanietz/pulse.blood.git --name=pulse --rev="$revision"`
-and `blood pkg lock`. Commit the lock. Add the matching renderer as above
+and `blood pkg lock`, then `blood pkg fetch`. Keep that lock with the
+client. Exit the acquisition subshell and use the same prepared package cache
+with `BLOOD_GIT=/usr/bin/false` and `BLOOD_OFFLINE=1` for replay. Add the matching renderer as above
 only when using it directly. The [repository](https://github.com/cjanietz/pulse.blood)
 provides the optional adapter and examples at the same revision.
 

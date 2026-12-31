@@ -1,4 +1,5 @@
 """Only integer nanoseconds enter the latency distribution."""
+import ctypes
 import gzip
 import json
 import math
@@ -11,6 +12,26 @@ from prerequisites import ROOT, profile
 HERE = Path(__file__).parent
 OUT = ROOT / "build/qualification"
 PLAN = json.loads((HERE / "workloads.json").read_text())
+
+
+def resident_kib(process):
+    """Read current RSS for this live child without running macOS's setuid ps."""
+    # sys/proc_info.h, struct proc_taskinfo. The first two fields are byte counts.
+    class TaskInfo(ctypes.Structure):
+        _fields_ = [("virtual", ctypes.c_uint64), ("resident", ctypes.c_uint64),
+                    ("times", ctypes.c_uint64 * 4), ("counters", ctypes.c_int32 * 12)]
+
+    if process.poll() is not None:
+        raise ValueError("Cannot sample a terminated child")
+    proc_pidinfo = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo
+    proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    proc_pidinfo.restype = ctypes.c_int
+    info = TaskInfo()
+    size = ctypes.sizeof(info)
+    received = proc_pidinfo(process.pid, 4, 0, ctypes.byref(info), size)  # PROC_PIDTASKINFO
+    if received != size or info.resident < 1024 or process.poll() is not None:
+        raise ValueError("Missing or incomplete resident memory measurement")
+    return info.resident // 1024
 
 
 def environment():
